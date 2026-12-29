@@ -48,6 +48,7 @@ __email__ = "benawiadha@gmail.com"
 __url__ = "https://github.com/wustho/epr"
 
 
+import atexit
 import curses
 import zipfile
 import sys
@@ -625,7 +626,8 @@ def find_media_viewer():
         "firefox"
     ]
     if sys.platform == "win32":
-        VWR = ["start"]
+        # Windows opens images through their file association, without a viewer command.
+        return
     elif sys.platform == "darwin":
         VWR = ["open"]
     else:
@@ -638,23 +640,43 @@ def find_media_viewer():
         VWR.append("open")
 
 
+def _remove_image(path, retry=True):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except PermissionError:
+        # A Windows viewer may still have the file open when the reader gets focus.
+        if retry:
+            atexit.register(_remove_image, path, False)
+
+
 def open_media(scr, epub, src):
     sfx = os.path.splitext(src)[1]
+    if sys.platform == "win32" and sfx.lower() not in {
+        ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg",
+        ".tif", ".tiff", ".avif", ".jfif"
+    }:
+        return 0
     fd, path = tempfile.mkstemp(suffix=sfx)
     try:
         with os.fdopen(fd, "wb") as tmp:
             tmp.write(epub.file.read(src))
-        # run(VWR +" "+ path, shell=True)
-        subprocess.call(
-            VWR + [path],
-            # shell=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-        k = scr.getch()
+        if sys.platform == "win32":
+            try:
+                os.startfile(path)
+            except OSError:
+                # No associated image viewer. Return to the reader.
+                return 0
+        else:
+            subprocess.call(
+                VWR + [path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL
+            )
+        return scr.getch()
     finally:
-        os.remove(path)
-    return k
+        _remove_image(path)
 
 
 def searching(stdscr, pad, src, width, y, ch, tot):
@@ -1022,7 +1044,7 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     return idxs, width, 0, None
                 elif idxs is not None:
                     y = idxs
-            elif k == ord("o") and VWR is not None:
+            elif k == ord("o") and (sys.platform == "win32" or VWR is not None):
                 gambar, idx = [], []
                 for n, i in enumerate(src_lines[y:y+rows]):
                     img = re.search(r"(?<=\[IMG:)[0-9]+(?=\])", i)
