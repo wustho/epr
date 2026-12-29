@@ -29,6 +29,23 @@ Terminal/CLI Epub reader written in Python 3.6 with features:
 
 ## Installation
 
+  - On Debian 12 (Bookworm) and 13 (Trixie), install `pipx` with apt and run
+    the remaining commands as your regular user. This gives epr its own Python
+    environment.
+
+    ```shell
+    $ sudo apt install pipx
+    $ pipx install epr-reader
+    $ pipx ensurepath
+    ```
+
+    Open a new terminal, then check `command -v epr` and `epr -v`. If a
+    distribution upgrade breaks an existing pipx installation, check
+    `pipx list` for `epr-reader` and run `pipx reinstall epr-reader` to
+    rebuild its environment. If the shell still finds an older launcher,
+    check the order of directories in your `PATH`. Your reading history is
+    stored separately from the pipx environment.
+
   - Via PyPI
 
     ```shell
