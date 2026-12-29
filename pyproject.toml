@@ -17,9 +17,13 @@ epr = "epr:main"
 python = "^3.7"
 windows-curses = { version = "*", markers = "platform_system == 'Windows'" }
 
-[tool.poetry.dev-dependencies]
-build = "^0.8.0"
-twine = "^4.0.1"
+[tool.poetry.group.packaging.dependencies]
+# Keep the release toolchain and its Docutils requirement out of the reader.
+build = { version = "^1.6.1", python = ">=3.10" }
+twine = { version = "^7.0.0", python = ">=3.10" }
+docutils = { version = ">=0.23.1", python = ">=3.10" }
+
+[tool.poetry.group.dev.dependencies]
 debugpy = "^1.6.3"
 pynvim = "^0.4.3"
 
