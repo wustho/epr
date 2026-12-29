@@ -662,7 +662,7 @@ def open_media(scr, epub, src):
     try:
         with os.fdopen(fd, "wb") as tmp:
             tmp.write(epub.file.read(src))
-        if sys.platform == "win32":
+        if sys.platform == "win32" and VWR is None:
             try:
                 os.startfile(path)
             except OSError:

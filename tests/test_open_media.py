@@ -30,6 +30,15 @@ class OpenMediaTest(unittest.TestCase):
         self.assertFalse(os.path.exists(startfile.call_args[0][0]))
 
     @patch("epr.sys.platform", "win32")
+    @patch("epr.os.startfile", create=True)
+    @patch("epr.subprocess.call")
+    def test_explicit_viewer_takes_precedence(self, command, startfile):
+        with patch.object(epr, "VWR", ["viewer", "--fit"]):
+            self.assertEqual(epr.open_media(self.screen, self.book, "cover.png"), ord("j"))
+        startfile.assert_not_called()
+        self.assertEqual(command.call_args[0][0][:-1], ["viewer", "--fit"])
+
+    @patch("epr.sys.platform", "win32")
     @patch("epr.os.startfile", create=True, side_effect=OSError)
     def test_missing_association_returns_to_reader(self, startfile):
         self.assertEqual(epr.open_media(self.screen, self.book, "cover.jpg"), 0)
