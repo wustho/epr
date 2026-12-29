@@ -56,6 +56,7 @@ import os
 import textwrap
 import json
 import tempfile
+import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -614,6 +615,15 @@ def dots_path(curr, tofi):
 
 def find_media_viewer():
     global VWR
+    VWR = None
+    try:
+        command = shlex.split(os.getenv("EPR_IMAGE_VIEWER", ""))
+    except ValueError:
+        command = []  # Unmatched quotes: use automatic detection.
+    if command and shutil.which(command[0]):
+        VWR = ["gio", "open"] if command == ["gio"] else command
+        return
+
     VWR_LIST = [
         "feh",
         "gio",
