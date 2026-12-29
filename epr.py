@@ -66,6 +66,7 @@ from urllib.parse import unquote
 from html import unescape
 from html.parser import HTMLParser
 from difflib import SequenceMatcher as SM
+from unicodedata import category, east_asian_width
 
 
 # key bindings
@@ -210,6 +211,57 @@ class Epub:
             self.toc_entries.append(name)
 
 
+def char_width(char):
+    if category(char) in {"Mn", "Me", "Cf"}:
+        return 0
+    return 2 if east_asian_width(char) in {"W", "F"} else 1
+
+
+def cell_width(text):
+    return len(text) if text.isascii() else sum(map(char_width, text))
+
+
+def fit_cells(text, width):
+    """Clip a label without cutting a double-width character in half."""
+    for pos, char in enumerate(text):
+        width -= char_width(char)
+        if width < 0:
+            return text[:pos]
+    return text
+
+
+def wrap_cells(text, width):
+    """Wrap paragraphs by terminal columns, keeping ordinary word wrapping."""
+    if text.isascii() or all(char_width(c) == 1 for c in text):
+        return textwrap.wrap(text, width)
+
+    lines = []
+    line = ""
+    used = 0
+    for word in re.findall(r"\s+|\S+", text.expandtabs()):
+        if word.isspace():
+            if line or (not lines and len(word) < width):
+                line += " " * len(word)
+                used += len(word)
+            continue
+        # Move a word that fits on its own line intact. Longer runs, e.g.
+        # Chinese paragraphs without spaces, can break between characters.
+        if line.strip() and width - used < cell_width(word) <= width:
+            lines.append(line.rstrip())
+            line, used = "", 0
+        for char in word:
+            size = char_width(char)
+            if line and used + size > width:
+                if line.rstrip():
+                    lines.append(line.rstrip())
+                line, used = "", 0
+            line += char
+            used += size
+    if line.rstrip():
+        lines.append(line.rstrip())
+    return lines
+
+
 class HTMLtoLines(HTMLParser):
     para = {"p", "div"}
     inde = {"q", "dt", "dd", "blockquote"}
@@ -320,20 +372,22 @@ class HTMLtoLines(HTMLParser):
             return self.text
         for n, i in enumerate(self.text):
             if n in self.idhead:
-                text += [i.rjust(width//2 + len(i)//2)] + [""]
+                for line in wrap_cells(i, width):
+                    text.append(" " * ((width - cell_width(line)) // 2) + line)
+                text.append("")
             elif n in self.idinde:
-                text += ["   "+j for j in textwrap.wrap(i, width - 3)] + [""]
+                text += ["   "+j for j in wrap_cells(i, width - 3)] + [""]
             elif n in self.idbull:
-                tmp = textwrap.wrap(i, width - 3)
-                text += [" - "+j if j == tmp[0] else "   "+j for j in tmp] + [""]
+                tmp = wrap_cells(i, width - 3)
+                text += [("   " if k else " - ")+j for k, j in enumerate(tmp)] + [""]
             elif n in self.idpref:
                 tmp = i.splitlines()
                 wraptmp = []
                 for line in tmp:
-                    wraptmp += [j for j in textwrap.wrap(line, width - 6)]
+                    wraptmp += wrap_cells(line, width - 6)
                 text += ["   "+j for j in wraptmp] + [""]
             else:
-                text += textwrap.wrap(i, width) + [""]
+                text += wrap_cells(i, width) + [""]
         return text, self.imgs
 
 
@@ -428,9 +482,9 @@ def toc(stdscr, src, index):
     for n, i in enumerate(src):
         # strs = "  " + str(n+1).rjust(d) + " " + i[0]
         strs = "  " + i
-        strs = strs[0:wi-3]
+        strs = fit_cells(strs, wi - 3)
         pad.addstr(n, 0, strs)
-        span.append(len(strs))
+        span.append(cell_width(strs))
 
     countstring = ""
     while key_toc not in TOC|QUIT:
@@ -507,7 +561,7 @@ def meta(stdscr, ebook):
     for i in ebook.get_meta():
         data = re.sub("<[^>]*>", "", i[1])
         data = re.sub("\t", "", data)
-        mdata += textwrap.wrap(i[0].upper() + ": " + data, wi - 6)
+        mdata += wrap_cells(i[0].upper() + ": " + data, wi - 6)
     src_lines = mdata
     totlines = len(src_lines)
 
@@ -791,7 +845,7 @@ def searching(stdscr, pad, src, width, y, ch, tot):
 
     for n, i in enumerate(src):
         for j in pattern.finditer(i):
-            found.append([n, j.span()[0], j.span()[1] - j.span()[0]])
+            found.append([n, cell_width(i[:j.start()]), cell_width(j.group())])
 
     if found == []:
         if SEARCHPATTERN[0] == "/" and ch + 1 < tot:
@@ -814,7 +868,8 @@ def searching(stdscr, pad, src, width, y, ch, tot):
                     return None, -1
 
                 stdscr.clear()
-                stdscr.addstr(rows-1, 0, " Finished searching: " + SEARCHPATTERN[1:cols-22] + " ", curses.A_REVERSE)
+                message = " Finished searching: " + SEARCHPATTERN[1:] + " "
+                stdscr.addstr(rows-1, 0, fit_cells(message, cols - 1), curses.A_REVERSE)
                 stdscr.refresh()
                 pad.refresh(y,0, 0,x, rows-2,x+width)
                 s = pad.getch()
@@ -888,7 +943,7 @@ def searching(stdscr, pad, src, width, y, ch, tot):
             pad.chgat(i[0], i[1], i[2], pad.getbkgd() | attr)
 
         stdscr.clear()
-        stdscr.addstr(rows-1, 0, msg, curses.A_REVERSE)
+        stdscr.addstr(rows-1, 0, fit_cells(msg, cols - 1), curses.A_REVERSE)
         stdscr.refresh()
         pad.refresh(y,0, 0,x, rows-2,x+width)
         s = pad.getch()
