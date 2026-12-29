@@ -105,6 +105,19 @@ Run `epr -r` to show list of all reading history.
 
 Just hit `o` when `[IMG:n]` (_n_ is any number) comes up on a page. If there's only one of those, it will automatically open the image using viewer, but if there are more than one, cursor will appear to help you choose which image then press `RET` to open it and `q` to cancel.
 
+Set `EPR_IMAGE_VIEWER` to choose a viewer just for epr. It takes an executable and
+optional arguments. For example, to fit large images to the screen with feh:
+
+```sh
+EPR_IMAGE_VIEWER='feh --scale-down' epr book.epub
+```
+
+Quote paths or arguments containing spaces, as in `'"/opt/My Viewer/bin/view" --fit'`.
+epr splits the command using shell-style quoting and appends the image path as
+the last argument. It runs the viewer directly, so shell expansions and pipes
+are unavailable. If the setting is empty, the quotes are unmatched, or the
+executable cannot be found, epr uses its usual viewer detection.
+
 ## Colorscheme
 
 This is just a simple colorscheme involving foreground dan background color only, no syntax highlighting.
