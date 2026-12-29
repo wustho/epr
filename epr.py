@@ -51,6 +51,7 @@ __url__ = "https://github.com/wustho/epr"
 import atexit
 import curses
 import zipfile
+import hashlib
 import sys
 import re
 import os
@@ -411,6 +412,29 @@ def loadstate():
     if os.path.exists(STATEFILE):
         with open(STATEFILE, "r") as f:
             STATE = json.load(f)
+
+
+def restore_state(ebook):
+    # The EPUB's ZIP directory already has checksums for every member,
+    # including the package metadata. No need to decompress the book.
+    entries = sorted((entry.filename, entry.file_size, entry.CRC)
+                     for entry in ebook.file.infolist() if not entry.is_dir())
+    book_id = hashlib.sha256(json.dumps(entries).encode("utf-8")).hexdigest()
+    previous = next((path for path, state in STATE.items()
+                     if state.get("book_id") == book_id), None)
+    if previous == ebook.path:
+        return STATE[previous]
+    if previous is not None:
+        saved = STATE.pop(previous)
+    else:
+        # Upgrade path-only entries on the next save. A known, different
+        # book at a reused download path must start at the beginning.
+        saved = STATE.get(ebook.path, {})
+        if "book_id" in saved:
+            saved = {}
+    saved["book_id"] = book_id
+    STATE[ebook.path] = saved
+    return saved
 
 
 def savestate(file, index, width, pos, pctg ):
@@ -1252,22 +1276,16 @@ def preread(stdscr, file):
 
     epub = Epub(file)
 
-    if epub.path in STATE:
-        idx = int(STATE[epub.path]["index"])
-        width = int(STATE[epub.path]["width"])
-        y = int(STATE[epub.path]["pos"])
-        pctg = None
-    else:
-        STATE[epub.path] = {}
-        idx = 0
-        y = 0
-        width = 80
-        pctg = None
+    saved = restore_state(epub)
+    idx = int(saved.get("index", 0))
+    width = int(saved.get("width", 80))
+    y = int(saved.get("pos", 0))
+    pctg = None
 
     if cols <= width + 4:
         width = cols - 4
-        if "pctg" in STATE[epub.path]:
-            pctg = float(STATE[epub.path]["pctg"])
+        if "pctg" in saved:
+            pctg = float(saved["pctg"])
 
     epub.initialize()
     find_media_viewer()
@@ -1307,15 +1325,8 @@ def main():
     loadstate()
 
     if args == []:
-        file, todel = False, []
-        for i in STATE:
-            if not os.path.exists(i):
-                todel.append(i)
-            elif STATE[i]["lastread"] == str(1):
-                file = i
-
-        for i in todel:
-            del STATE[i]
+        file = next((path for path, state in STATE.items()
+                     if state["lastread"] == "1" and os.path.isfile(path)), None)
 
         if not file:
             print(__doc__)
@@ -1326,22 +1337,17 @@ def main():
 
     else:
         val = cand = 0
-        todel = []
-        for i in STATE.keys():
-            if not os.path.exists(i):
-                todel.append(i)
-            else:
-                match_val = sum([j.size for j in SM(None, i.lower(), " ".join(args).lower()).get_matching_blocks()])
-                if match_val >= val:
-                    val = match_val
-                    cand = i
-        for i in todel:
-            del STATE[i]
-        with open(STATEFILE, "w") as f:
-            json.dump(STATE, f, indent=4)
+        # A missing download may come back under a different name. Keep
+        # its position but only offer existing paths in the history UI.
+        history = [path for path in STATE if os.path.isfile(path)]
+        for i in history:
+            match_val = sum([j.size for j in SM(None, i.lower(), " ".join(args).lower()).get_matching_blocks()])
+            if match_val >= val:
+                val = match_val
+                cand = i
         if len(args) == 1 and re.match(r"[0-9]+", args[0]) is not None:
             try:
-                cand = list(STATE.keys())[int(args[0])-1]
+                cand = history[int(args[0])-1]
                 val = 1
             except IndexError:
                 val = 0
@@ -1349,8 +1355,8 @@ def main():
             file = cand
         else:
             print("Reading history:")
-            dig = len(str(len(STATE.keys())+1))
-            for n, i in enumerate(STATE.keys()):
+            dig = len(str(len(history)+1))
+            for n, i in enumerate(history):
                 print(str(n+1).rjust(dig) + ("* " if STATE[i]["lastread"] == "1" else "  ") + i)
             if len({"-r"} & set(args)) != 0:
                 sys.exit()

@@ -5,7 +5,9 @@
 Terminal/CLI Epub reader written in Python 3.6 with features:
 
 - Remembers last read file (just run `epr` without any argument)
-- Remembers last reading state for each file (per file saved state written to `$HOME/.config/epr/config` or `$HOME/.epr` respectively depending on availability)
+- Remembers your reading position when an EPUB is renamed or downloaded again
+  under a different name. The most recently opened path is used for history.
+  Saved state lives in `$HOME/.config/epr/config` or `$HOME/.epr`.
 - Adjustable text area width
 - Adaptive to terminal resize
 - Supports EPUB3 (no audio support)
@@ -101,6 +103,12 @@ $ epr dumas count mont
 If `STRINGS` is not any file, `epr` will choose from reading history, best matched `path/to/file` with those `STRINGS.` So, the more `STRINGS` given the more accurate it will find.
 
 Run `epr -r` to show list of all reading history.
+
+Only files still on disk appear in the list. epr keeps the positions for
+missing downloads and recognizes a book by its EPUB member names, sizes and
+checksums. Repacking a book with different timestamps or compression works.
+Changed chapters or metadata count as a different edition. For an older
+path-only history entry, open the book at its old path once before moving it.
 
 ## Opening an Image
 
