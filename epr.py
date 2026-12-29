@@ -757,7 +757,8 @@ def searching(stdscr, pad, src, width, y, ch, tot):
                 stdscr.clear()
                 stdscr.addstr(rows-1, 0, " Finished searching: " + SEARCHPATTERN[1:cols-22] + " ", curses.A_REVERSE)
                 stdscr.refresh()
-                pad.refresh(y,0, 0,x, rows-2,x+width)
+                draw_page(pad, src, width, y, rows - 1, ch, tot)
+                pad.refresh(0, 0, 0, x, rows - 2, x + width)
                 s = pad.getch()
 
     sidx = len(found) - 1
@@ -777,8 +778,6 @@ def searching(stdscr, pad, src, width, y, ch, tot):
     while True:
         if s in QUIT:
             SEARCHPATTERN = None
-            for i in found:
-                pad.chgat(i[0], i[1], i[2], pad.getbkgd())
             stdscr.clear()
             stdscr.refresh()
             return None, y
@@ -815,24 +814,37 @@ def searching(stdscr, pad, src, width, y, ch, tot):
         elif s == curses.KEY_RESIZE:
             return s, None
 
-        while found[sidx][0] not in list(range(y, y+rows-1)):
-            if found[sidx][0] > y:
-                y += rows - 1
-            else:
-                y -= rows - 1
-                if y < 0:
-                    y = 0
-
-        for n, i in enumerate(found):
-            # attr = (pad.getbkgd() | curses.A_REVERSE) if n == sidx else pad.getbkgd()
-            attr = curses.A_REVERSE if n == sidx else curses.A_NORMAL
-            pad.chgat(i[0], i[1], i[2], pad.getbkgd() | attr)
+        line, column, length = found[sidx]
+        page_height = rows - 1
+        y = max(0, y + ((line - y) // page_height) * page_height)
+        draw_page(pad, src, width, y, page_height, ch, tot)
+        pad.chgat(line - y, column, length, pad.getbkgd() | curses.A_REVERSE)
 
         stdscr.clear()
         stdscr.addstr(rows-1, 0, msg, curses.A_REVERSE)
         stdscr.refresh()
-        pad.refresh(y,0, 0,x, rows-2,x+width)
+        pad.refresh(0, 0, 0, x, rows - 2, x + width)
         s = pad.getch()
+
+
+def draw_page(pad, lines, width, top, height, index, total):
+    """Translate chapter line numbers to screen rows only for the visible page."""
+    pad.erase()
+    for n, i in enumerate(lines[top:top + height]):
+        if re.fullmatch(r"\[IMG:[0-9]+\]", i):
+            pad.addstr(n, width//2 - len(i)//2, i, curses.A_REVERSE)
+        else:
+            pad.addstr(n, 0, i)
+
+    last = len(lines) - 1 - top
+    if 0 <= last < height and not lines[-1]:
+        if index == 0:
+            suff = "     End --> "
+        elif index == total - 1:
+            suff = " <-- End     "
+        else:
+            suff = " <-- End --> "
+        pad.addstr(last, width//2 - 7, suff, curses.A_REVERSE)
 
 
 def reader(stdscr, ebook, index, width, y, pctg):
@@ -854,45 +866,24 @@ def reader(stdscr, ebook, index, width, y, pctg):
         pass
 
     src_lines, imgs = parser.get_lines(width)
+    if not src_lines:
+        src_lines = [""]
     totlines = len(src_lines)
 
     if y < 0 and totlines <= rows:
         y = 0
     elif pctg is not None:
-        y = round(pctg*totlines)
+        y = min(round(pctg*totlines), totlines - 1)
     else:
         y = y % totlines
 
-    pad = curses.newpad(totlines, width + 2) # + 2 unnecessary
+    # ncurses cannot allocate a pad with more than 32767 rows.
+    pad = curses.newpad(rows, width + 2)
 
     if COLORSUPPORT:
         pad.bkgd(stdscr.getbkgd())
 
     pad.keypad(True)
-    for n, i in enumerate(src_lines):
-        if re.search(r"\[IMG:[0-9]+\]", i):
-            pad.addstr(n, width//2 - len(i)//2, i, curses.A_REVERSE)
-        else:
-            pad.addstr(n, 0, i)
-    if index == 0:
-        suff = "     End --> "
-    elif index == len(contents) - 1:
-        suff = " <-- End     "
-    else:
-        suff = " <-- End --> "
-    # try except to be more flexible on terminal resize
-    try:
-        pad.addstr(n, width//2 - 7, suff, curses.A_REVERSE)
-    except curses.error:
-        pass
-
-    stdscr.clear()
-    stdscr.refresh()
-    # try except to be more flexible on terminal resize
-    try:
-        pad.refresh(y,0, 0,x, rows-1,x+width)
-    except curses.error:
-        pass
 
     countstring = ""
     svline = "dontsave"
@@ -937,7 +928,7 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 elif y == totlines - rows and index != len(contents)-1:
                     return 1, width, 0, None
                 else:
-                    y = totlines - rows
+                    y = pgend(totlines, rows)
             elif k in SCROLL_DOWN_J:
                 if count > 1:
                     svline = y + rows - 1
@@ -1098,23 +1089,18 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     return 0, width, y, None
             countstring = ""
 
-        if svline != "dontsave":
-            pad.chgat(svline, 0, width, curses.A_UNDERLINE)
         try:
             stdscr.clear()
             stdscr.addstr(0, 0, countstring)
             stdscr.refresh()
-            if totlines - y < rows:
-                pad.refresh(y,0, 0,x, totlines-y,x+width)
-            else:
-                pad.refresh(y,0, 0,x, rows-1,x+width)
+            draw_page(pad, src_lines, width, y, rows, index, len(contents))
+            if svline != "dontsave" and y <= svline < y + rows:
+                pad.chgat(svline - y, 0, width, curses.A_UNDERLINE)
+            pad.refresh(0, 0, 0, x, rows - 1, x + width)
         except curses.error:
             pass
         k = pad.getch()
-
-        if svline != "dontsave":
-            pad.chgat(svline, 0, width, curses.A_NORMAL)
-            svline = "dontsave"
+        svline = "dontsave"
 
 
 def preread(stdscr, file):
