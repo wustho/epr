@@ -53,6 +53,8 @@ import zipfile
 import sys
 import re
 import os
+import posixpath
+import urllib.parse
 import textwrap
 import json
 import tempfile
@@ -108,6 +110,21 @@ VWR = None
 JUMPLIST = {}
 
 
+def member_path(source, href):
+    """Resolve an EPUB link against the XML document containing it."""
+    if not href:
+        return None
+    try:
+        link = urllib.parse.urlsplit(href)
+    except ValueError:
+        return None
+    if link.scheme or link.netloc or not link.path:
+        return None
+    # ZIP names use forward slashes even on Windows. Decode only after
+    # separating fragments so a literal %23 in a filename stays intact.
+    return posixpath.normpath(posixpath.join(posixpath.dirname(source), unquote(link.path)))
+
+
 class Epub:
     NS = {
         "DAISY": "http://www.daisy.org/z3986/2005/ncx/",
@@ -125,24 +142,17 @@ class Epub:
             "CONT:rootfiles/CONT:rootfile",
             self.NS
         ).attrib["full-path"]
-        self.rootdir = os.path.dirname(self.rootfile)\
-            + "/" if os.path.dirname(self.rootfile) != "" else ""
         cont = ET.parse(self.file.open(self.rootfile))
-        # EPUB3
         self.version = cont.getroot().get("version")
-        if self.version == "2.0":
-            # self.toc = self.rootdir + cont.find("OPF:manifest/*[@id='ncx']", self.NS).get("href")
-            self.toc = self.rootdir\
-                + cont.find(
-                    "OPF:manifest/*[@media-type='application/x-dtbncx+xml']",
-                    self.NS
-                ).get("href")
-        elif self.version == "3.0":
-            self.toc = self.rootdir\
-                + cont.find(
-                    "OPF:manifest/*[@properties='nav']",
-                    self.NS
-                ).get("href")
+        self.toc = None
+        for item in cont.findall("OPF:manifest/*", self.NS):
+            if self.version == "2.0":
+                is_toc = item.get("media-type") == "application/x-dtbncx+xml"
+            else:
+                is_toc = "nav" in item.get("properties", "").split()
+            if is_toc:
+                self.toc = member_path(self.rootfile, item.get("href"))
+                break
 
         self.contents = []
         self.toc_entries = []
@@ -158,53 +168,37 @@ class Epub:
 
     def initialize(self):
         cont = ET.parse(self.file.open(self.rootfile)).getroot()
-        manifest = []
-        for i in cont.findall("OPF:manifest/*", self.NS):
-            # EPUB3
-            # if i.get("id") != "ncx" and i.get("properties") != "nav":
-            if i.get("media-type") != "application/x-dtbncx+xml"\
-               and i.get("properties") != "nav":
-                manifest.append([
-                    i.get("id"),
-                    i.get("href")
-                ])
+        manifest = {}
+        for item in cont.findall("OPF:manifest/*", self.NS):
+            path = member_path(self.rootfile, item.get("href"))
+            if path and path != self.toc:
+                manifest[item.get("id")] = path
+        self.contents = [manifest[ref.get("idref")]
+                         for ref in cont.findall("OPF:spine/OPF:itemref", self.NS)
+                         if ref.get("idref") in manifest]
 
-        spine, contents = [], []
-        for i in cont.findall("OPF:spine/*", self.NS):
-            spine.append(i.get("idref"))
-        for i in spine:
-            for j in manifest:
-                if i == j[0]:
-                    self.contents.append(self.rootdir+unquote(j[1]))
-                    contents.append(unquote(j[1]))
-                    manifest.remove(j)
-                    # TODO: test is break necessary
-                    break
-
-        toc = ET.parse(self.file.open(self.toc)).getroot()
-        # EPUB3
-        if self.version == "2.0":
-            navPoints = toc.findall("DAISY:navMap//DAISY:navPoint", self.NS)
-        elif self.version == "3.0":
-            navPoints = toc.findall(
-                "XHTML:body//XHTML:nav[@EPUB:type='toc']//XHTML:a",
-                self.NS
-            )
-        for i in contents:
-            name = "-"
-            for j in navPoints:
-                # EPUB3
-                if self.version == "2.0":
-                    # if i == unquote(j.find("DAISY:content", self.NS).get("src")):
-                    if re.search(i, unquote(j.find("DAISY:content", self.NS).get("src"))) is not None:
-                        name = j.find("DAISY:navLabel/DAISY:text", self.NS).text
-                        break
-                elif self.version == "3.0":
-                    # if i == unquote(j.get("href")):
-                    if re.search(i, unquote(j.get("href"))) is not None:
-                        name = "".join(list(j.itertext()))
-                        break
-            self.toc_entries.append(name)
+        # The spine determines reading order. Missing or incomplete
+        # navigation labels should never make a chapter unreadable.
+        labels = {}
+        if self.toc:
+            toc = ET.parse(self.file.open(self.toc)).getroot()
+            if self.version == "2.0":
+                for point in toc.findall("DAISY:navMap//DAISY:navPoint", self.NS):
+                    content = point.find("DAISY:content", self.NS)
+                    if content is None:
+                        continue
+                    target = member_path(self.toc, content.get("src"))
+                    name = point.findtext("DAISY:navLabel/DAISY:text", "", self.NS)
+                    if target and name.strip():
+                        labels.setdefault(target, name.strip())
+            else:
+                for anchor in toc.findall(
+                        "XHTML:body//XHTML:nav[@EPUB:type='toc']//XHTML:a", self.NS):
+                    target = member_path(self.toc, anchor.get("href"))
+                    name = "".join(anchor.itertext()).strip()
+                    if target and name:
+                        labels.setdefault(target, name)
+        self.toc_entries = [labels.get(path, "-") for path in self.contents]
 
 
 class HTMLtoLines(HTMLParser):
