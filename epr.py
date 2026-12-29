@@ -54,6 +54,7 @@ import sys
 import re
 import os
 import textwrap
+import unicodedata
 import json
 import tempfile
 import shutil
@@ -657,6 +658,65 @@ def open_media(scr, epub, src):
     return k
 
 
+def draw_regex(stat, cols, query, cursor):
+    # Keep the insertion point visible and leave the last cell unwritten:
+    # curses raises an error when it writes to the bottom right corner.
+    label = " Regex:"[:max(0, cols - 2)]
+    room = cols - len(label) - 1
+
+    def cells(char):
+        if unicodedata.combining(char):
+            return 0
+        return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+    start = end = cursor
+    # Show the character at the cursor too, when editing a long expression.
+    reserve = cells(query[cursor]) if cursor < len(query) else 0
+    while start and cells(query[start - 1]) + reserve <= room:
+        start -= 1
+        room -= cells(query[start])
+    column = cols - 1 - room
+    while end < len(query) and cells(query[end]) <= room:
+        room -= cells(query[end])
+        end += 1
+    stat.erase()
+    stat.addstr(0, 0, label, curses.A_REVERSE)
+    stat.addstr(0, len(label), query[start:end])
+    stat.move(0, column)
+    stat.refresh()
+
+
+def read_regex(stat, cols):
+    query = ""
+    cursor = 0
+    while True:
+        draw_regex(stat, cols, query, cursor)
+        key = stat.get_wch()
+        if key == "\x1b":
+            return None
+        if key == curses.KEY_RESIZE:
+            return key
+        if key in {"\n", "\r", curses.KEY_ENTER}:
+            return query
+        if key == curses.KEY_LEFT:
+            cursor = max(0, cursor - 1)
+        elif key == curses.KEY_RIGHT:
+            cursor = min(len(query), cursor + 1)
+        elif key == curses.KEY_HOME:
+            cursor = 0
+        elif key == curses.KEY_END:
+            cursor = len(query)
+        elif key in {"\b", "\x7f", curses.KEY_BACKSPACE}:
+            if cursor:
+                query = query[:cursor - 1] + query[cursor:]
+                cursor -= 1
+        elif key == curses.KEY_DC:
+            query = query[:cursor] + query[cursor + 1:]
+        elif isinstance(key, str) and key.isprintable():
+            query = query[:cursor] + key + query[cursor:]
+            cursor += 1
+
+
 def searching(stdscr, pad, src, width, y, ch, tot):
     global SEARCHPATTERN
     rows, cols = stdscr.getmaxyx()
@@ -667,52 +727,19 @@ def searching(stdscr, pad, src, width, y, ch, tot):
         if COLORSUPPORT:
             stat.bkgd(stdscr.getbkgd())
         stat.keypad(True)
-        curses.echo(1)
+        curses.echo(0)
         curses.curs_set(1)
-        SEARCHPATTERN = ""
-        stat.addstr(0, 0, " Regex:", curses.A_REVERSE)
-        stat.addstr(0, 7, SEARCHPATTERN)
-        stat.refresh()
-        while True:
-            ipt = stat.get_wch()
-            if type(ipt) == str:
-                ipt = ord(ipt)
-
-            if ipt == 27:
-                stat.clear()
-                stat.refresh()
-                curses.echo(0)
-                curses.curs_set(0)
-                SEARCHPATTERN = None
-                return None, y
-            elif ipt == 10:
-                SEARCHPATTERN = "/"+SEARCHPATTERN
-                stat.clear()
-                stat.refresh()
-                curses.echo(0)
-                curses.curs_set(0)
-                break
-            # TODO: why different behaviour unix dos or win lin
-            elif ipt in {8, 127, curses.KEY_BACKSPACE}:
-                SEARCHPATTERN = SEARCHPATTERN[:-1]
-            elif ipt == curses.KEY_RESIZE:
-                stat.clear()
-                stat.refresh()
-                curses.echo(0)
-                curses.curs_set(0)
-                SEARCHPATTERN = None
-                return curses.KEY_RESIZE, None
-            else:
-                SEARCHPATTERN += chr(ipt)
-
+        try:
+            query = read_regex(stat, cols)
+        finally:
             stat.clear()
-            stat.addstr(0, 0, " Regex:", curses.A_REVERSE)
-            # stat.addstr(0, 7, SEARCHPATTERN)
-            stat.addstr(
-                    0, 7,
-                    SEARCHPATTERN if 7+len(SEARCHPATTERN) < cols else "..."+SEARCHPATTERN[7-cols+4:]
-                    )
             stat.refresh()
+            curses.curs_set(0)
+        if query is None:
+            return None, y
+        if query == curses.KEY_RESIZE:
+            return curses.KEY_RESIZE, None
+        SEARCHPATTERN = "/" + query
 
     if SEARCHPATTERN in {"?", "/"}:
         SEARCHPATTERN = None
