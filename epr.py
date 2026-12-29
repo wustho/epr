@@ -926,7 +926,7 @@ def reader(stdscr, ebook, index, width, y, pctg):
     pad.keypad(True)
     for n, i in enumerate(src_lines):
         if re.search(r"\[IMG:[0-9]+\]", i):
-            pad.addstr(n, (width - cell_width(i)) // 2, i, curses.A_REVERSE)
+            pad.addstr(n, width//2 - len(i)//2, i, curses.A_REVERSE)
         else:
             pad.addstr(n, 0, i)
     if index == 0:
