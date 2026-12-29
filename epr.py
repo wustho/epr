@@ -925,7 +925,7 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     svline = y + rows - 1
                 if y + count <= totlines - rows:
                     y += count
-                elif y == totlines - rows and index != len(contents)-1:
+                elif y == pgend(totlines, rows) and index != len(contents)-1:
                     return 1, width, 0, None
                 else:
                     y = pgend(totlines, rows)

@@ -52,6 +52,25 @@ class ChapterPadTests(unittest.TestCase):
     def test_page_down_keeps_absolute_position(self):
         self.assertEqual(self.read(["line"] * 40, " q", start=12), 24)
 
+    def test_down_at_end_of_short_section_advances(self):
+        self.book.contents = ["text", "next"]
+        self.book.toc_entries = ["chapter", "next"]
+        for lines in ([], [""], ["abc", ""], ["[IMG:0]", ""], ["text"] * 12):
+            with self.subTest(length=len(lines)):
+                self.pad.getch.side_effect = [curses.KEY_DOWN, ord("q")]
+                with patch.object(epr, "SEARCHPATTERN", None), \
+                        patch.object(epr.HTMLtoLines, "get_lines", return_value=(lines, [])), \
+                        patch.object(curses, "newpad", side_effect=self.newpad), \
+                        patch.object(epr, "savestate") as save:
+                    result = epr.reader(self.screen, self.book, 0, 40, 0, None)
+                    self.assertEqual(result, (1, 40, 0, None))
+                    save.assert_not_called()
+
+    def test_down_before_end_of_longer_section_stays_in_chapter(self):
+        self.book.contents = ["text", "next"]
+        self.book.toc_entries = ["chapter", "next"]
+        self.assertEqual(self.read(["text"] * 13, [chr(curses.KEY_DOWN), "q"]), 1)
+
     def test_no_negative_offset_in_short_chapter(self):
         self.assertEqual(self.read(["chapter", ""], [chr(curses.KEY_DOWN), "q"]), 0)
 
