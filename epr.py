@@ -54,11 +54,13 @@ import sys
 import re
 import os
 import textwrap
+import unicodedata
 import json
 import tempfile
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
+from itertools import zip_longest
 from urllib.parse import unquote
 from html import unescape
 from html.parser import HTMLParser
@@ -228,8 +230,40 @@ class HTMLtoLines(HTMLParser):
         self.idinde = set()
         self.idbull = set()
         self.idpref = set()
+        self.tables = {}
+        self.table_depth = 0
+        self.in_cell = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "table" and not self.ishidden:
+            if not self.table_depth:
+                self.rows = []
+                self.header = False
+                self.text.append("")
+            elif self.in_cell:
+                self.handle_data(" ")
+            self.table_depth += 1
+            return
+        if self.table_depth and tag not in self.hide:
+            if self.table_depth == 1 and tag == "tr":
+                self.rows.append([])
+                self.in_cell = False
+            elif self.table_depth == 1 and tag in {"td", "th"}:
+                if not self.rows:
+                    self.rows.append([])
+                if tag == "th" and len(self.rows) == 1:
+                    self.header = True
+                self.rows[-1].append("")
+                self.in_cell = True
+            elif self.in_cell and tag in {"br", "p", "div", "td", "th", "tr"}:
+                self.handle_data(" ")
+            elif self.in_cell and tag in {"img", "image"}:
+                for key, value in attrs:
+                    if key == "src" or key.endswith("href"):
+                        self.handle_data("[IMG:{}]".format(len(self.imgs)))
+                        self.imgs.append(unquote(value))
+                        break
+            return
         if re.match("h[1-6]", tag) is not None:
             self.ishead = True
         elif tag in self.inde:
@@ -255,6 +289,10 @@ class HTMLtoLines(HTMLParser):
                     self.imgs.append(unquote(i[1]))
 
     def handle_startendtag(self, tag, attrs):
+        if self.table_depth:
+            self.handle_starttag(tag, attrs)
+            self.handle_endtag(tag)
+            return
         if tag == "br":
             self.text += [""]
         elif tag in {"img", "image"}:
@@ -266,6 +304,25 @@ class HTMLtoLines(HTMLParser):
                     self.text.append("")
 
     def handle_endtag(self, tag):
+        if self.table_depth and tag not in self.hide:
+            if tag == "table":
+                self.table_depth -= 1
+                if not self.table_depth:
+                    rows = [[" ".join(cell.split()) for cell in row]
+                            for row in self.rows if row]
+                    if rows:
+                        self.tables[len(self.text)] = (rows, self.header)
+                        # Preserve row and cell boundaries in the plain-text dump.
+                        self.text.append("\n".join(" | ".join(row) for row in rows))
+                    self.text.append("")
+                    self.in_cell = False
+                elif self.in_cell:
+                    self.handle_data(" ")
+            elif self.table_depth == 1 and tag in {"td", "th", "tr"}:
+                self.in_cell = False
+            elif self.in_cell and tag in {"p", "div"}:
+                self.handle_data(" ")
+            return
         if re.match("h[1-6]", tag) is not None:
             self.text.append("")
             self.text.append("")
@@ -292,6 +349,10 @@ class HTMLtoLines(HTMLParser):
             self.text.append("")
 
     def handle_data(self, raw):
+        if self.in_cell:
+            if not self.ishidden:
+                self.rows[-1][-1] += raw
+            return
         if raw and not self.ishidden:
             if self.text[-1] == "":
                 tmp = raw.lstrip()
@@ -316,6 +377,10 @@ class HTMLtoLines(HTMLParser):
         if width == 0:
             return self.text
         for n, i in enumerate(self.text):
+            if n in self.tables:
+                rows, header = self.tables[n]
+                text += table_lines(rows, header, width) + [""]
+                continue
             if n in self.idhead:
                 text += [i.rjust(width//2 + len(i)//2)] + [""]
             elif n in self.idinde:
@@ -332,6 +397,61 @@ class HTMLtoLines(HTMLParser):
             else:
                 text += textwrap.wrap(i, width) + [""]
         return text, self.imgs
+
+
+def table_lines(rows, header, width):
+    def size(char):
+        if unicodedata.combining(char):
+            return 0
+        return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+    def measure(cell):
+        return sum(map(size, cell))
+
+    def wrap(cell, limit):
+        if cell.isascii():
+            return textwrap.wrap(cell, limit) or [""]
+        parts, line, used = [], "", 0
+        for char in cell:
+            span = size(char)
+            if used + span > limit:
+                parts.append(line)
+                line, used = "", 0
+            line += char
+            used += span
+        return parts + [line]
+
+    count = max(map(len, rows))
+    budget = width - 3 * (count - 1)
+    result = []
+    if budget < count * 3:
+        # Too many columns for this screen. Keep each record together.
+        headings = rows[0] if header and len(rows) > 1 else []
+        for row in rows[1:] if headings else rows:
+            for i, cell in enumerate(row):
+                label = headings[i] + " | " if i < len(headings) else ""
+                result.extend(wrap(label + cell, width))
+            result.append("-" * width)
+        return result
+
+    widths = [1] * count
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], measure(cell))
+    # Give short columns their natural size and share the rest.
+    for n, i in enumerate(sorted(range(count), key=widths.__getitem__)):
+        widths[i] = min(widths[i], budget // (count - n))
+        budget -= widths[i]
+
+    for n, row in enumerate(rows):
+        cells = [wrap(cell, widths[i]) for i, cell in enumerate(row)]
+        cells.extend([[""]] * (count - len(cells)))
+        for line in zip_longest(*cells, fillvalue=""):
+            parts = [s + " " * (widths[i] - measure(s)) for i, s in enumerate(line)]
+            result.append(" | ".join(parts).rstrip())
+        if n == 0 and header:
+            result.append("-+-".join("-" * w for w in widths))
+    return result
 
 
 def loadstate():
