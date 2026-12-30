@@ -13,6 +13,10 @@ Terminal/CLI Epub reader written in Python 3.6 with features:
 - Supports EPUB3 (no audio support)
 - Secondary vim-like bindings
 - Supports opening images
+- Renders basic HTML tables with aligned columns and wrapped cells. On narrow
+  screens, wide tables are shown one record at a time. The plain-text dump
+  separates cells with `|`. Nested tables are flattened and merged cells
+  are shown once, without reproducing their visual spans.
 - Dark/Light colorscheme (depends on terminal color capability)
 
 ## Limitations
