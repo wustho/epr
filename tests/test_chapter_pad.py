@@ -97,3 +97,36 @@ class ChapterPadTests(unittest.TestCase):
         self.assertTrue(0 <= 40000 - top < 11)
         self.pad.chgat.assert_any_call(40000 - top, 0, 4, curses.A_REVERSE)
         self.pad.addstr.assert_any_call(40000 - top, 0, "find me")
+
+    def test_partial_turn_marks_only_repeated_rows_without_moving_text(self):
+        with patch.dict(epr.os.environ, {"EPR_PAGE_OVERLAP": "2"}):
+            self.assertEqual(self.read(["line"] * 12 + [""], " q"), 10)
+        self.screen.addstr.assert_any_call(0, 19, "*")
+        self.screen.addstr.assert_any_call(1, 19, "*")
+        self.pad.addstr.assert_any_call(2, 13, "     End --> ", curses.A_REVERSE)
+
+    def test_overlap_keeps_last_lines_reachable_and_page_up_symmetric(self):
+        with patch.dict(epr.os.environ, {"EPR_PAGE_OVERLAP": "2"}):
+            self.assertEqual(self.read(["line"] * 23, "  q"), 20)
+            self.assertEqual(self.read(["line"] * 23, "  hq"), 10)
+
+    def test_invalid_overlap_and_instant_default(self):
+        for value in ("", "bad", "-2", "12", "999999"):
+            with patch.dict(epr.os.environ, {"EPR_PAGE_OVERLAP": value,
+                                             "EPR_SMOOTH_SCROLL": "0"}), \
+                    patch.object(curses, "napms") as pause:
+                self.assertEqual(self.read(["line"] * 25, " q"), 12)
+                pause.assert_not_called()
+
+    def test_page_animation_does_not_change_position_or_consume_keys(self):
+        with patch.dict(epr.os.environ, {"EPR_SMOOTH_SCROLL": "1"}), \
+                patch.object(curses, "napms") as pause:
+            self.assertEqual(self.read(["line"] * 40, " hq"), 0)
+            self.assertGreater(pause.call_count, 0)
+            self.assertLessEqual(pause.call_count, 12)
+            self.assertEqual(self.pad.getch.call_count, 3)
+
+    def test_line_scroll_shows_end_before_chapter_change(self):
+        self.book.contents.append("next")
+        self.assertEqual(self.read(["line"] * 12 + [""], [chr(curses.KEY_DOWN), "q"]), 1)
+        self.pad.addstr.assert_any_call(11, 13, "     End --> ", curses.A_REVERSE)

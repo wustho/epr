@@ -127,6 +127,27 @@ Install it with:
 $ pip3 install git+https://github.com/wustho/epy
 ```
 
+## Page turns
+
+Page turns are instant by default. Set `EPR_SMOOTH_SCROLL=1` for a short
+animation on single page turns within a chapter. Line scrolling and jumps
+between chapters remain immediate.
+
+To keep two lines of context, run `EPR_PAGE_OVERLAP=2 epr book.epub`.
+An asterisk in the margin marks each repeated row after Page Up or Page
+Down. The default is zero. Negative values and values at least as large
+as the reading area are ignored. The End marker appears before moving
+to the next chapter.
+
+## XML support
+
+If opening a book fails with a pyexpat error, run
+`python3 -c 'import pyexpat; print(pyexpat.EXPAT_VERSION)'` using the Python
+executable named in the error. If that also fails, repair the Python and
+Expat installation using the same package manager. On macOS, check that
+Homebrew Python loads a compatible Expat library. Reinstalling the book
+will not fix a missing library symbol.
+
 ## Page margins
 
 Press `M` to toggle one blank row above and below the text. Enter a count
