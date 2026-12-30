@@ -71,6 +71,27 @@ class ImageViewerTests(unittest.TestCase):
         pad.getch.assert_not_called()
         self.assertFalse(os.path.exists(call.call_args[0][0][-1]))
 
+    def test_external_viewer_launch_error_does_not_wait(self):
+        self.select("viewer", {"viewer": "/bin/viewer"})
+        book, pad = Mock(), Mock()
+        book.file.read.return_value = b"png"
+        with patch("epr.subprocess.call", side_effect=FileNotFoundError) as call:
+            self.assertEqual(epr.open_media(pad, book, "art.png"), 0)
+        pad.getch.assert_not_called()
+        self.assertFalse(os.path.exists(call.call_args[0][0][-1]))
+
+    def test_imgcat_launch_error_returns_to_reader_and_cleans_up(self):
+        self.select("imgcat", {"imgcat": "/bin/imgcat"})
+        book, preview = Mock(), Mock()
+        book.file.read.return_value = b"png"
+        for error in (FileNotFoundError(), PermissionError()):
+            with self.subTest(error=type(error).__name__), \
+                    patch("epr.curses.newwin", return_value=preview), \
+                    patch("epr.subprocess.call", side_effect=error) as call:
+                self.assertEqual(epr.open_media(Mock(), book, "art.png"), 0)
+                preview.getch.assert_not_called()
+                self.assertFalse(os.path.exists(call.call_args[0][0][-1]))
+
     def test_imgcat_does_not_wait_on_failure_and_forwards_resize(self):
         self.select("imgcat", {"imgcat": "/bin/imgcat"})
         book, preview = Mock(), Mock()

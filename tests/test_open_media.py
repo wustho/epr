@@ -15,6 +15,7 @@ class OpenMediaTest(unittest.TestCase):
     @patch("epr.sys.platform", "win32")
     @patch("epr.os.startfile", create=True)
     @patch("epr.subprocess.call")
+    @patch.dict(os.environ, {"EPR_IMAGE_VIEWER": ""})
     def test_windows_opens_image_and_waits_for_key(self, command, startfile):
         def check_file(path):
             with open(path, "rb") as image:

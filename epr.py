@@ -764,17 +764,25 @@ def open_media(scr, epub, src):
             preview.keypad(True)
             preview.clear()
             preview.refresh()
-            if subprocess.call(VWR + [path], stderr=subprocess.DEVNULL) == 0:
+            try:
+                status = subprocess.call(VWR + [path], stderr=subprocess.DEVNULL)
+            except OSError:
+                # The executable or its interpreter may no longer be available.
+                return 0
+            if status == 0:
                 key = preview.getch()
                 if key == curses.KEY_RESIZE:
                     return key
             return 0  # Redraw the same page without acting on the dismiss key.
         else:
-            subprocess.call(
-                VWR + [path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL
-            )
+            try:
+                subprocess.call(
+                    VWR + [path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL
+                )
+            except OSError:
+                return 0
         return scr.getch()
     finally:
         _remove_image(path)
