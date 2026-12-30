@@ -114,8 +114,10 @@ path-only history entry, open the book at its old path once before moving it.
 
 Press `i` to show the current chapter and the visible line range at the bottom
 of the page. In a narrow window, `2/5 L13/42` means chapter 2 of 5, starting at
-line 13 of 42 in that chapter. The next key works as usual and clears the
-indicator. Line numbers reflect the current text width.
+line 13 of 42 in that chapter. If the numbers would be cut off, epr drops
+the chapter total, then the chapter number, then the line total as needed.
+The next key works as usual and clears the indicator. Line numbers reflect
+the current text width.
 
 ## Opening an Image
 

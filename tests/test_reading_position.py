@@ -7,17 +7,17 @@ import epr
 
 
 class ReadingPositionTests(unittest.TestCase):
-    def read(self, width, top, keys="iq"):
+    def read(self, width, top, keys="iq", chapters=2, total=42):
         screen, pad = Mock(), Mock()
         screen.getmaxyx.return_value = 12, width + 4
         pad.getch.side_effect = map(ord, keys)
         book = SimpleNamespace(file=Mock(), path="book.epub",
-                               contents=["one", "two"], toc_entries=[])
-        lines = ["line"] * 41 + [""]
+                               contents=["one"] * (chapters - 1) + ["two"], toc_entries=[])
+        lines = ["line"] * (total - 1) + [""]
         with patch.object(curses, "newpad", return_value=pad), \
                 patch.object(epr.HTMLtoLines, "get_lines", return_value=(lines, [])), \
                 patch.object(epr, "savestate") as save, self.assertRaises(SystemExit):
-            epr.reader(screen, book, 1, width, top, None)
+            epr.reader(screen, book, chapters - 1, width, top, None)
         book.file.open.assert_called_once_with("two")
         return pad, save.call_args[0][3]
 
@@ -38,3 +38,12 @@ class ReadingPositionTests(unittest.TestCase):
         self.assertEqual(top, 24)
         pad.addnstr.assert_called_once()
         self.assertEqual(pad.addnstr.call_args[0][2].strip(), "2/2 L13/42")
+
+    def test_narrow_position_does_not_truncate_large_numbers(self):
+        for chapters, total, expected in (
+                (100, 12348, "C100 L12337/12348"),
+                (1000, 123468, "L123457/123468")):
+            with self.subTest(chapters=chapters, total=total):
+                pad, top = self.read(18, total - 12, chapters=chapters, total=total)
+                self.assertEqual(top, total - 12)
+                self.assertEqual(pad.addnstr.call_args[0][2].strip(), expected)

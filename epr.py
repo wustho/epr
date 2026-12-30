@@ -1239,6 +1239,12 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     index + 1, len(contents), y + 1, min(y + rows, totlines), totlines)
                 if len(position) > width:
                     position = "{}/{} L{}/{}".format(index + 1, len(contents), y + 1, totlines)
+                if len(position) > width:
+                    position = "C{} L{}/{}".format(index + 1, y + 1, totlines)
+                if len(position) > width:
+                    position = "L{}/{}".format(y + 1, totlines)
+                if len(position) > width:
+                    position = "L{}".format(y + 1)
                 pad.addnstr(rows - 1, 0, position.ljust(width), width, curses.A_REVERSE)
             if svline != "dontsave" and y <= svline < y + rows:
                 pad.chgat(svline - y, 0, width, curses.A_UNDERLINE)
