@@ -1211,10 +1211,14 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 return 0, width, y, None
             elif k == curses.KEY_RESIZE:
                 savestate(ebook.path, index, width, y, y/totlines)
-                # stated in pypi windows-curses page:
-                # to call resize_term right after KEY_RESIZE
                 if sys.platform == "win32":
-                    curses.resize_term(rows, cols)
+                    # Ask PDCurses for the current size. Passing the previous
+                    # dimensions here resizes the console back to the old page.
+                    try:
+                        curses.resize_term(0, 0)
+                    except curses.error:
+                        # Recent windows-curses already resizes on getch().
+                        pass
                     rows, cols = stdscr.getmaxyx()
                 else:
                     rows, cols = stdscr.getmaxyx()
