@@ -1,4 +1,4 @@
-#!/bin/env python3
+#!/usr/bin/env python3
 """\
 Usages:
     epr             read last epub
@@ -35,6 +35,7 @@ Key Binding:
     Enlarge          : +
     ToC              : TAB       t
     Metadata         : m
+    Reading position : i
     Mark pos to n    : b[n]
     Jump to pos n    : `[n]
     Switch colorsch  : [default=0, dark=1, light=2]c
@@ -48,21 +49,27 @@ __email__ = "benawiadha@gmail.com"
 __url__ = "https://github.com/wustho/epr"
 
 
+import atexit
 import curses
 import zipfile
+import hashlib
 import sys
 import re
 import os
 import textwrap
+import unicodedata
 import json
 import tempfile
+import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from urllib.parse import unquote
 from html import unescape
 from html.parser import HTMLParser
 from difflib import SequenceMatcher as SM
+from unicodedata import category, east_asian_width
 
 
 # key bindings
@@ -86,6 +93,7 @@ TOC = {9, ord("\t"), ord("t")}
 FOLLOW = {10}
 QUIT = {ord("q"), 3, 27, 304}
 HELP = {ord("?")}
+POSITION = ord("i")
 MARKPOS = ord("b")
 JUMPTOPOS = ord("`")
 COLORSWITCH = ord("c")
@@ -207,6 +215,57 @@ class Epub:
             self.toc_entries.append(name)
 
 
+def char_width(char):
+    if category(char) in {"Mn", "Me", "Cf"}:
+        return 0
+    return 2 if east_asian_width(char) in {"W", "F"} else 1
+
+
+def cell_width(text):
+    return len(text) if text.isascii() else sum(map(char_width, text))
+
+
+def fit_cells(text, width):
+    """Clip a label without cutting a double-width character in half."""
+    for pos, char in enumerate(text):
+        width -= char_width(char)
+        if width < 0:
+            return text[:pos]
+    return text
+
+
+def wrap_cells(text, width):
+    """Wrap paragraphs by terminal columns, keeping ordinary word wrapping."""
+    if text.isascii() or all(char_width(c) == 1 for c in text):
+        return textwrap.wrap(text, width)
+
+    lines = []
+    line = ""
+    used = 0
+    for word in re.findall(r"\s+|\S+", text.expandtabs()):
+        if word.isspace():
+            if line or (not lines and len(word) < width):
+                line += " " * len(word)
+                used += len(word)
+            continue
+        # Move a word that fits on its own line intact. Longer runs, e.g.
+        # Chinese paragraphs without spaces, can break between characters.
+        if line.strip() and width - used < cell_width(word) <= width:
+            lines.append(line.rstrip())
+            line, used = "", 0
+        for char in word:
+            size = char_width(char)
+            if line and used + size > width:
+                if line.rstrip():
+                    lines.append(line.rstrip())
+                line, used = "", 0
+            line += char
+            used += size
+    if line.rstrip():
+        lines.append(line.rstrip())
+    return lines
+
+
 class HTMLtoLines(HTMLParser):
     para = {"p", "div"}
     inde = {"q", "dt", "dd", "blockquote"}
@@ -317,55 +376,130 @@ class HTMLtoLines(HTMLParser):
             return self.text
         for n, i in enumerate(self.text):
             if n in self.idhead:
-                text += [i.rjust(width//2 + len(i)//2)] + [""]
+                for line in wrap_cells(i, width):
+                    text.append(" " * ((width - cell_width(line)) // 2) + line)
+                text.append("")
             elif n in self.idinde:
-                text += ["   "+j for j in textwrap.wrap(i, width - 3)] + [""]
+                text += ["   "+j for j in wrap_cells(i, width - 3)] + [""]
             elif n in self.idbull:
-                tmp = textwrap.wrap(i, width - 3)
-                text += [" - "+j if j == tmp[0] else "   "+j for j in tmp] + [""]
+                tmp = wrap_cells(i, width - 3)
+                text += [("   " if k else " - ")+j for k, j in enumerate(tmp)] + [""]
             elif n in self.idpref:
                 tmp = i.splitlines()
                 wraptmp = []
                 for line in tmp:
-                    wraptmp += [j for j in textwrap.wrap(line, width - 6)]
+                    wraptmp += wrap_cells(line, width - 6)
                 text += ["   "+j for j in wraptmp] + [""]
             else:
-                text += textwrap.wrap(i, width) + [""]
+                text += wrap_cells(i, width) + [""]
         return text, self.imgs
+
+
+@contextmanager
+def _history_lock():
+    # The history file is replaced on each save, so lock a stable sibling.
+    # Closing the handle releases the lock, including on process exit.
+    with open(STATEFILE + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _read_history():
+    try:
+        with open(STATEFILE, "r") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
 
 
 def loadstate():
     global STATE, STATEFILE
-    if os.getenv("HOME") is not None:
-        STATEFILE = os.path.join(os.getenv("HOME"), ".epr")
-        if os.path.isdir(os.path.join(os.getenv("HOME"), ".config")):
-            configdir = os.path.join(os.getenv("HOME"), ".config", "epr")
+    legacy = None
+    home = os.getenv("HOME")
+    if home is not None:
+        STATEFILE = os.path.join(home, ".epr")
+        if os.path.isdir(os.path.join(home, ".config")):
+            configdir = os.path.join(home, ".config", "epr")
             os.makedirs(configdir, exist_ok=True)
-            if os.path.isfile(STATEFILE):
-                if os.path.isfile(os.path.join(configdir, "config")):
-                    os.remove(os.path.join(configdir, "config"))
-                shutil.move(STATEFILE, os.path.join(configdir, "config"))
+            legacy = STATEFILE
             STATEFILE = os.path.join(configdir, "config")
     elif os.getenv("USERPROFILE") is not None:
         STATEFILE = os.path.join(os.getenv("USERPROFILE"), ".epr")
     else:
         STATEFILE = os.devnull
+        STATE = {}
+        return
 
-    if os.path.exists(STATEFILE):
-        with open(STATEFILE, "r") as f:
-            STATE = json.load(f)
+    STATEFILE = os.path.realpath(STATEFILE)
+    # On Windows an open reader can prevent replacement. Serialize the
+    # one-time migration too, including a recheck after taking the lock.
+    if (legacy and os.path.isfile(legacy)) or (os.name == "nt" and os.path.exists(STATEFILE)):
+        with _history_lock():
+            if legacy and os.path.isfile(legacy):
+                shutil.move(legacy, STATEFILE)
+            STATE = _read_history()
+    else:
+        STATE = _read_history()
 
 
-def savestate(file, index, width, pos, pctg ):
-    for i in STATE:
-        STATE[i]["lastread"] = str(0)
-    STATE[file]["lastread"] = str(1)
-    STATE[file]["index"] = str(index)
-    STATE[file]["width"] = str(width)
-    STATE[file]["pos"] = str(pos)
-    STATE[file]["pctg"] = str(pctg)
-    with open(STATEFILE, "w") as f:
-        json.dump(STATE, f, indent=4)
+def restore_state(ebook):
+    # The EPUB's ZIP directory already has checksums for every member,
+    # including the package metadata. No need to decompress the book.
+    entries = sorted((entry.filename, entry.file_size, entry.CRC)
+                     for entry in ebook.file.infolist() if not entry.is_dir())
+    book_id = hashlib.sha256(json.dumps(entries).encode("utf-8")).hexdigest()
+    previous = next((path for path, state in STATE.items()
+                     if state.get("book_id") == book_id), None)
+    if previous == ebook.path:
+        return STATE[previous]
+    if previous is not None:
+        saved = STATE.pop(previous)
+    else:
+        # Upgrade path-only entries on the next save. A known, different
+        # book at a reused download path must start at the beginning.
+        saved = STATE.get(ebook.path, {})
+        if "book_id" in saved:
+            saved = {}
+    saved["book_id"] = book_id
+    STATE[ebook.path] = saved
+    return saved
+
+
+def savestate(file, index, width, pos, pctg):
+    global STATE
+    if STATEFILE == os.devnull:
+        return
+
+    current = dict(STATE[file], lastread="1", index=str(index), width=str(width),
+                   pos=str(pos), pctg=str(pctg))
+    with _history_lock():
+        # Other readers may have saved since this book was opened. Only
+        # update our book, dropping its previous path after a rename.
+        history = _read_history()
+        for path, saved in list(history.items()):
+            if path != file and current.get("book_id") and saved.get("book_id") == current["book_id"]:
+                del history[path]
+            else:
+                saved["lastread"] = "0"
+        history[file] = current
+
+        # A failed write must not truncate the previous history.
+        tmp = tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(STATEFILE),
+                                          delete=False)
+        try:
+            with tmp:
+                json.dump(history, tmp, indent=4)
+            os.replace(tmp.name, STATEFILE)
+        except BaseException:
+            os.unlink(tmp.name)
+            raise
+        STATE = history
 
 
 def pgup(pos, winhi, preservedline=0, c=1):
@@ -393,6 +527,8 @@ def pgend(tot, winhi):
 
 
 def toc(stdscr, src, index):
+    if not src:
+        return None
     rows, cols = stdscr.getmaxyx()
     hi, wi = rows - 4, cols - 4
     Y, X = 2, 2
@@ -403,12 +539,11 @@ def toc(stdscr, src, index):
 
     toc.box()
     toc.keypad(True)
-    toc.addstr(1,2, "Table of Contents")
-    toc.addstr(2,2, "-----------------")
+    toc.addstr(1, 2, fit_cells("Table of Contents", wi - 3))
+    toc.addstr(2, 2, "-" * min(17, wi - 3))
     key_toc = 0
 
     totlines = len(src)
-    # print1(src)
     toc.refresh()
     pad = curses.newpad(totlines, wi - 2 )
     if COLORSUPPORT:
@@ -416,19 +551,16 @@ def toc(stdscr, src, index):
 
     pad.keypad(True)
 
-    padhi = rows - 5 - Y - 4 + 1
+    padhi = hi - 4
     y = 0
     if index in range(padhi//2, totlines - padhi//2):
         y = index - padhi//2 + 1
-    d = len(str(totlines))
     span = []
 
     for n, i in enumerate(src):
-        # strs = "  " + str(n+1).rjust(d) + " " + i[0]
-        strs = "" + i
-        strs = strs[0:wi-3]
+        strs = fit_cells(i or "-", wi - 3)
         pad.addstr(n, 0, strs)
-        span.append(len(strs))
+        span.append(max(1, cell_width(strs)))
 
     countstring = ""
     while key_toc not in TOC|QUIT:
@@ -475,11 +607,9 @@ def toc(stdscr, src, index):
 
         for n in range(totlines):
             att = curses.A_REVERSE if index == n else curses.A_NORMAL
-            # pre = ">>" if index == n else "  "
-            # pad.addstr(n, 0, pre)
             pad.chgat(n, 0, span[n], pad.getbkgd() | att)
 
-        pad.refresh(y, 0, Y+3,X+2, rows - 5, cols - 5)
+        pad.refresh(y, 0, Y + 3, X + 1, Y + hi - 2, X + wi - 2)
         key_toc = toc.getch()
 
     toc.clear()
@@ -505,7 +635,7 @@ def meta(stdscr, ebook):
     for i in ebook.get_meta():
         data = re.sub("<[^>]*>", "", i[1])
         data = re.sub("\t", "", data)
-        mdata += textwrap.wrap(i[0].upper() + ": " + data, wi - 6)
+        mdata += wrap_cells(i[0].upper() + ": " + data, wi - 6)
     src_lines = mdata
     totlines = len(src_lines)
 
@@ -545,10 +675,6 @@ def meta(stdscr, ebook):
     return
 
 
-# f= open('log', 'w')
-# def print1(*args, **kwargs):
-#     print(*args, file=f, **kwargs)
-
 def help(stdscr):
     rows, cols = stdscr.getmaxyx()
     hi, wi = rows - 4, cols - 4
@@ -564,39 +690,30 @@ def help(stdscr):
     key_help = 0
 
     src = re.search("Key Bind(\n|.)*", __doc__).group()
-    src = re.sub(r' +', ' ', src)
-    # print1(src)
-    pW = cols - 4
-    import textwrap
-    s=[]
-    for i in src.splitlines(): s += textwrap.wrap(i,pW)
-    src = "\n".join(s)
-    src_lines = src.splitlines()
+    src_lines = []
+    for line in src.splitlines():
+        if cell_width(line) > wi - 3:
+            line = " ".join(line.split())
+        src_lines.extend(wrap_cells(line, wi - 3) or [""])
     totlines = len(src_lines)
 
-    pad = curses.newpad(totlines, wi )
+    pad = curses.newpad(totlines, wi - 2 )
     if COLORSUPPORT:
         pad.bkgd(stdscr.getbkgd())
 
     pad.keypad(True)
     for n, i in enumerate(src_lines):
-        i = i.strip()
-        # print1( n, i)
-        try:
-            pad.addstr(n, 0, i)
-        except curses.error:
-            pass
+        pad.addstr(n, 0, i)
     y = 0
     help.refresh()
-    pY, pX = Y+3, X+2
-    pad.refresh(y,0, pY,pX, rows - 5, pW)
+    pad.refresh(y,0, Y + 3, X + 1, Y + hi - 2, X + wi - 2)
 
-    padhi = rows - 5 - Y - 4 + 1
+    padhi = hi - 4
 
     while key_help not in HELP|QUIT:
         if key_help in SCROLL_UP|SCROLL_UP_K and y > 0:
             y -= 1
-        elif key_help in SCROLL_DOWN|SCROLL_DOWN_J and y < totlines - hi + 6:
+        elif key_help in SCROLL_DOWN|SCROLL_DOWN_J and y < totlines - padhi:
             y += 1
         elif key_help in PAGE_UP:
             y = pgup(y, padhi)
@@ -608,7 +725,7 @@ def help(stdscr):
             y = pgend(totlines, padhi)
         elif key_help in {curses.KEY_RESIZE}|META|TOC:
             return key_help
-        pad.refresh(y,0, pY,pX, rows - 5, pW)
+        pad.refresh(y,0, Y + 3, X + 1, Y + hi - 2, X + wi - 2)
         key_help = help.getch()
 
     help.clear()
@@ -632,6 +749,15 @@ def dots_path(curr, tofi):
 
 def find_media_viewer():
     global VWR
+    VWR = None
+    try:
+        command = shlex.split(os.getenv("EPR_IMAGE_VIEWER", ""))
+    except ValueError:
+        command = []  # Unmatched quotes: use automatic detection.
+    if command and shutil.which(command[0]):
+        VWR = ["gio", "open"] if command == ["gio"] else command
+        return
+
     VWR_LIST = [
         "feh",
         "gio",
@@ -643,7 +769,8 @@ def find_media_viewer():
         "firefox"
     ]
     if sys.platform == "win32":
-        VWR = ["start"]
+        # Windows opens images through their file association, without a viewer command.
+        return
     elif sys.platform == "darwin":
         VWR = ["open"]
     else:
@@ -652,27 +779,126 @@ def find_media_viewer():
                 VWR = [i]
                 break
 
-    if VWR[0] in {"gio"}:
+    if VWR is not None and VWR[0] in {"gio"}:
         VWR.append("open")
+
+
+def _remove_image(path, retry=True):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except PermissionError:
+        # A Windows viewer may still have the file open when the reader gets focus.
+        if retry:
+            atexit.register(_remove_image, path, False)
 
 
 def open_media(scr, epub, src):
     sfx = os.path.splitext(src)[1]
+    if sys.platform == "win32" and sfx.lower() not in {
+        ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg",
+        ".tif", ".tiff", ".avif", ".jfif"
+    }:
+        return 0
     fd, path = tempfile.mkstemp(suffix=sfx)
     try:
         with os.fdopen(fd, "wb") as tmp:
             tmp.write(epub.file.read(src))
-        # run(VWR +" "+ path, shell=True)
-        subprocess.call(
-            VWR + [path],
-            # shell=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-        k = scr.getch()
+        if sys.platform == "win32" and VWR is None:
+            try:
+                os.startfile(path)
+            except OSError:
+                # No associated image viewer. Return to the reader.
+                return 0
+        elif os.path.basename(VWR[0]) == "imgcat":
+            # imgcat writes the image to the terminal. Wait on a clean window
+            # so that reading a key does not repaint the chapter over it.
+            preview = curses.newwin(0, 0)
+            preview.keypad(True)
+            preview.clear()
+            preview.refresh()
+            try:
+                status = subprocess.call(VWR + [path], stderr=subprocess.DEVNULL)
+            except OSError:
+                # The executable or its interpreter may no longer be available.
+                return 0
+            if status == 0:
+                key = preview.getch()
+                if key == curses.KEY_RESIZE:
+                    return key
+            return 0  # Redraw the same page without acting on the dismiss key.
+        else:
+            try:
+                subprocess.call(
+                    VWR + [path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL
+                )
+            except OSError:
+                return 0
+        return scr.getch()
     finally:
-        os.remove(path)
-    return k
+        _remove_image(path)
+
+
+def draw_regex(stat, cols, query, cursor):
+    # Keep the insertion point visible and leave the last cell unwritten:
+    # curses raises an error when it writes to the bottom right corner.
+    label = " Regex:"[:max(0, cols - 2)]
+    room = cols - len(label) - 1
+
+    def cells(char):
+        if unicodedata.combining(char):
+            return 0
+        return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+    start = end = cursor
+    # Show the character at the cursor too, when editing a long expression.
+    reserve = cells(query[cursor]) if cursor < len(query) else 0
+    while start and cells(query[start - 1]) + reserve <= room:
+        start -= 1
+        room -= cells(query[start])
+    column = cols - 1 - room
+    while end < len(query) and cells(query[end]) <= room:
+        room -= cells(query[end])
+        end += 1
+    stat.erase()
+    stat.addstr(0, 0, label, curses.A_REVERSE)
+    stat.addstr(0, len(label), query[start:end])
+    stat.move(0, column)
+    stat.refresh()
+
+
+def read_regex(stat, cols):
+    query = ""
+    cursor = 0
+    while True:
+        draw_regex(stat, cols, query, cursor)
+        key = stat.get_wch()
+        if key == "\x1b":
+            return None
+        if key == curses.KEY_RESIZE:
+            return key
+        if key in {"\n", "\r", curses.KEY_ENTER}:
+            return query
+        if key == curses.KEY_LEFT:
+            cursor = max(0, cursor - 1)
+        elif key == curses.KEY_RIGHT:
+            cursor = min(len(query), cursor + 1)
+        elif key == curses.KEY_HOME:
+            cursor = 0
+        elif key == curses.KEY_END:
+            cursor = len(query)
+        elif key in {"\b", "\x7f", curses.KEY_BACKSPACE}:
+            if cursor:
+                query = query[:cursor - 1] + query[cursor:]
+                cursor -= 1
+        elif key == curses.KEY_DC:
+            query = query[:cursor] + query[cursor + 1:]
+        elif isinstance(key, str) and key.isprintable():
+            query = query[:cursor] + key + query[cursor:]
+            cursor += 1
 
 
 def searching(stdscr, pad, src, width, y, ch, tot):
@@ -685,52 +911,19 @@ def searching(stdscr, pad, src, width, y, ch, tot):
         if COLORSUPPORT:
             stat.bkgd(stdscr.getbkgd())
         stat.keypad(True)
-        curses.echo(1)
+        curses.echo(0)
         curses.curs_set(1)
-        SEARCHPATTERN = ""
-        stat.addstr(0, 0, " Regex:", curses.A_REVERSE)
-        stat.addstr(0, 7, SEARCHPATTERN)
-        stat.refresh()
-        while True:
-            ipt = stat.get_wch()
-            if type(ipt) == str:
-                ipt = ord(ipt)
-
-            if ipt == 27:
-                stat.clear()
-                stat.refresh()
-                curses.echo(0)
-                curses.curs_set(0)
-                SEARCHPATTERN = None
-                return None, y
-            elif ipt == 10:
-                SEARCHPATTERN = "/"+SEARCHPATTERN
-                stat.clear()
-                stat.refresh()
-                curses.echo(0)
-                curses.curs_set(0)
-                break
-            # TODO: why different behaviour unix dos or win lin
-            elif ipt in {8, 127, curses.KEY_BACKSPACE}:
-                SEARCHPATTERN = SEARCHPATTERN[:-1]
-            elif ipt == curses.KEY_RESIZE:
-                stat.clear()
-                stat.refresh()
-                curses.echo(0)
-                curses.curs_set(0)
-                SEARCHPATTERN = None
-                return curses.KEY_RESIZE, None
-            else:
-                SEARCHPATTERN += chr(ipt)
-
+        try:
+            query = read_regex(stat, cols)
+        finally:
             stat.clear()
-            stat.addstr(0, 0, " Regex:", curses.A_REVERSE)
-            # stat.addstr(0, 7, SEARCHPATTERN)
-            stat.addstr(
-                    0, 7,
-                    SEARCHPATTERN if 7+len(SEARCHPATTERN) < cols else "..."+SEARCHPATTERN[7-cols+4:]
-                    )
             stat.refresh()
+            curses.curs_set(0)
+        if query is None:
+            return None, y
+        if query == curses.KEY_RESIZE:
+            return curses.KEY_RESIZE, None
+        SEARCHPATTERN = "/" + query
 
     if SEARCHPATTERN in {"?", "/"}:
         SEARCHPATTERN = None
@@ -750,7 +943,7 @@ def searching(stdscr, pad, src, width, y, ch, tot):
 
     for n, i in enumerate(src):
         for j in pattern.finditer(i):
-            found.append([n, j.span()[0], j.span()[1] - j.span()[0]])
+            found.append([n, cell_width(i[:j.start()]), cell_width(j.group())])
 
     if found == []:
         if SEARCHPATTERN[0] == "/" and ch + 1 < tot:
@@ -773,9 +966,11 @@ def searching(stdscr, pad, src, width, y, ch, tot):
                     return None, -1
 
                 stdscr.clear()
-                stdscr.addstr(rows-1, 0, " Finished searching: " + SEARCHPATTERN[1:cols-22] + " ", curses.A_REVERSE)
+                message = " Finished searching: " + SEARCHPATTERN[1:] + " "
+                stdscr.addstr(rows-1, 0, fit_cells(message, cols - 1), curses.A_REVERSE)
                 stdscr.refresh()
-                pad.refresh(y,0, 0,x, rows-2,x+width)
+                draw_page(pad, src, width, y, rows - 1, ch, tot)
+                pad.refresh(0, 0, 0, x, rows - 2, x + width)
                 s = pad.getch()
 
     sidx = len(found) - 1
@@ -795,8 +990,6 @@ def searching(stdscr, pad, src, width, y, ch, tot):
     while True:
         if s in QUIT:
             SEARCHPATTERN = None
-            for i in found:
-                pad.chgat(i[0], i[1], i[2], pad.getbkgd())
             stdscr.clear()
             stdscr.refresh()
             return None, y
@@ -833,24 +1026,37 @@ def searching(stdscr, pad, src, width, y, ch, tot):
         elif s == curses.KEY_RESIZE:
             return s, None
 
-        while found[sidx][0] not in list(range(y, y+rows-1)):
-            if found[sidx][0] > y:
-                y += rows - 1
-            else:
-                y -= rows - 1
-                if y < 0:
-                    y = 0
-
-        for n, i in enumerate(found):
-            # attr = (pad.getbkgd() | curses.A_REVERSE) if n == sidx else pad.getbkgd()
-            attr = curses.A_REVERSE if n == sidx else curses.A_NORMAL
-            pad.chgat(i[0], i[1], i[2], pad.getbkgd() | attr)
+        line, column, length = found[sidx]
+        page_height = rows - 1
+        y = max(0, y + ((line - y) // page_height) * page_height)
+        draw_page(pad, src, width, y, page_height, ch, tot)
+        pad.chgat(line - y, column, length, pad.getbkgd() | curses.A_REVERSE)
 
         stdscr.clear()
-        stdscr.addstr(rows-1, 0, msg, curses.A_REVERSE)
+        stdscr.addstr(rows-1, 0, fit_cells(msg, cols - 1), curses.A_REVERSE)
         stdscr.refresh()
-        pad.refresh(y,0, 0,x, rows-2,x+width)
+        pad.refresh(0, 0, 0, x, rows - 2, x + width)
         s = pad.getch()
+
+
+def draw_page(pad, lines, width, top, height, index, total):
+    """Translate chapter line numbers to screen rows only for the visible page."""
+    pad.erase()
+    for n, i in enumerate(lines[top:top + height]):
+        if re.fullmatch(r"\[IMG:[0-9]+\]", i):
+            pad.addstr(n, width//2 - len(i)//2, i, curses.A_REVERSE)
+        else:
+            pad.addstr(n, 0, i)
+
+    last = len(lines) - 1 - top
+    if 0 <= last < height and not lines[-1]:
+        if index == 0:
+            suff = "     End --> "
+        elif index == total - 1:
+            suff = " <-- End     "
+        else:
+            suff = " <-- End --> "
+        pad.addstr(last, width//2 - 7, suff, curses.A_REVERSE)
 
 
 def reader(stdscr, ebook, index, width, y, pctg):
@@ -872,45 +1078,24 @@ def reader(stdscr, ebook, index, width, y, pctg):
         pass
 
     src_lines, imgs = parser.get_lines(width)
+    if not src_lines:
+        src_lines = [""]
     totlines = len(src_lines)
 
     if y < 0 and totlines <= rows:
         y = 0
     elif pctg is not None:
-        y = round(pctg*totlines)
+        y = min(round(pctg*totlines), totlines - 1)
     else:
         y = y % totlines
 
-    pad = curses.newpad(totlines, width + 2) # + 2 unnecessary
+    # ncurses cannot allocate a pad with more than 32767 rows.
+    pad = curses.newpad(rows, width + 2)
 
     if COLORSUPPORT:
         pad.bkgd(stdscr.getbkgd())
 
     pad.keypad(True)
-    for n, i in enumerate(src_lines):
-        if re.search("\[IMG:[0-9]+\]", i):
-            pad.addstr(n, width//2 - len(i)//2, i, curses.A_REVERSE)
-        else:
-            pad.addstr(n, 0, i)
-    if index == 0:
-        suff = "     End --> "
-    elif index == len(contents) - 1:
-        suff = " <-- End     "
-    else:
-        suff = " <-- End --> "
-    # try except to be more flexible on terminal resize
-    try:
-        pad.addstr(n, width//2 - 7, suff, curses.A_REVERSE)
-    except curses.error:
-        pass
-
-    stdscr.clear()
-    stdscr.refresh()
-    # try except to be more flexible on terminal resize
-    try:
-        pad.refresh(y,0, 0,x, rows-1,x+width)
-    except curses.error:
-        pass
 
     countstring = ""
     svline = "dontsave"
@@ -952,10 +1137,12 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     svline = y + rows - 1
                 if y + count <= totlines - rows:
                     y += count
-                elif y == totlines - rows and index != len(contents)-1:
-                    return 1, width, 0, None
+                elif y >= pgend(totlines, rows):
+                    # Page Down can leave the last page only partially filled.
+                    if index != len(contents)-1:
+                        return 1, width, 0, None
                 else:
-                    y = totlines - rows
+                    y = pgend(totlines, rows)
             elif k in SCROLL_DOWN_J:
                 if count > 1:
                     svline = y + rows - 1
@@ -1040,10 +1227,10 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     return idxs, width, 0, None
                 elif idxs is not None:
                     y = idxs
-            elif k == ord("o") and VWR is not None:
+            elif k == ord("o") and (sys.platform == "win32" or VWR is not None):
                 gambar, idx = [], []
                 for n, i in enumerate(src_lines[y:y+rows]):
-                    img = re.search("(?<=\[IMG:)[0-9]+(?=\])", i)
+                    img = re.search(r"(?<=\[IMG:)[0-9]+(?=\])", i)
                     if img is not None:
                         gambar.append(img.group())
                         idx.append(n)
@@ -1058,9 +1245,9 @@ def reader(stdscr, ebook, index, width, y, pctg):
                         stdscr.refresh()
                         curses.curs_set(1)
                         p = pad.getch()
-                        if p in SCROLL_DOWN:
+                        if p in SCROLL_DOWN or p in SCROLL_DOWN_J:
                             i += 1
-                        elif p in SCROLL_UP:
+                        elif p in SCROLL_UP or p in SCROLL_UP_K:
                             i -= 1
                         i = i % len(gambar)
 
@@ -1100,10 +1287,14 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 return 0, width, y, None
             elif k == curses.KEY_RESIZE:
                 savestate(ebook.path, index, width, y, y/totlines)
-                # stated in pypi windows-curses page:
-                # to call resize_term right after KEY_RESIZE
                 if sys.platform == "win32":
-                    curses.resize_term(rows, cols)
+                    # Ask PDCurses for the current size. Passing the previous
+                    # dimensions here resizes the console back to the old page.
+                    try:
+                        curses.resize_term(0, 0)
+                    except curses.error:
+                        # Recent windows-curses already resizes on getch().
+                        pass
                     rows, cols = stdscr.getmaxyx()
                 else:
                     rows, cols = stdscr.getmaxyx()
@@ -1116,23 +1307,30 @@ def reader(stdscr, ebook, index, width, y, pctg):
                     return 0, width, y, None
             countstring = ""
 
-        if svline != "dontsave":
-            pad.chgat(svline, 0, width, curses.A_UNDERLINE)
         try:
             stdscr.clear()
             stdscr.addstr(0, 0, countstring)
             stdscr.refresh()
-            if totlines - y < rows:
-                pad.refresh(y,0, 0,x, totlines-y,x+width)
-            else:
-                pad.refresh(y,0, 0,x, rows-1,x+width)
+            draw_page(pad, src_lines, width, y, rows, index, len(contents))
+            if k == POSITION:
+                position = "Chapter {}/{}, lines {}-{}/{}".format(
+                    index + 1, len(contents), y + 1, min(y + rows, totlines), totlines)
+                if len(position) > width:
+                    position = "{}/{} L{}/{}".format(index + 1, len(contents), y + 1, totlines)
+                if len(position) > width:
+                    position = "C{} L{}/{}".format(index + 1, y + 1, totlines)
+                if len(position) > width:
+                    position = "L{}/{}".format(y + 1, totlines)
+                if len(position) > width:
+                    position = "L{}".format(y + 1)
+                pad.addnstr(rows - 1, 0, position.ljust(width), width, curses.A_REVERSE)
+            if svline != "dontsave" and y <= svline < y + rows:
+                pad.chgat(svline - y, 0, width, curses.A_UNDERLINE)
+            pad.refresh(0, 0, 0, x, rows - 1, x + width)
         except curses.error:
             pass
         k = pad.getch()
-
-        if svline != "dontsave":
-            pad.chgat(svline, 0, width, curses.A_NORMAL)
-            svline = "dontsave"
+        svline = "dontsave"
 
 
 def preread(stdscr, file):
@@ -1156,22 +1354,16 @@ def preread(stdscr, file):
 
     epub = Epub(file)
 
-    if epub.path in STATE:
-        idx = int(STATE[epub.path]["index"])
-        width = int(STATE[epub.path]["width"])
-        y = int(STATE[epub.path]["pos"])
-        pctg = None
-    else:
-        STATE[epub.path] = {}
-        idx = 0
-        y = 0
-        width = 80
-        pctg = None
+    saved = restore_state(epub)
+    idx = int(saved.get("index", 0))
+    width = int(saved.get("width", 80))
+    y = int(saved.get("pos", 0))
+    pctg = None
 
     if cols <= width + 4:
         width = cols - 4
-        if "pctg" in STATE[epub.path]:
-            pctg = float(STATE[epub.path]["pctg"])
+        if "pctg" in saved:
+            pctg = float(saved["pctg"])
 
     epub.initialize()
     find_media_viewer()
@@ -1211,15 +1403,8 @@ def main():
     loadstate()
 
     if args == []:
-        file, todel = False, []
-        for i in STATE:
-            if not os.path.exists(i):
-                todel.append(i)
-            elif STATE[i]["lastread"] == str(1):
-                file = i
-
-        for i in todel:
-            del STATE[i]
+        file = next((path for path, state in STATE.items()
+                     if state["lastread"] == "1" and os.path.isfile(path)), None)
 
         if not file:
             print(__doc__)
@@ -1230,22 +1415,17 @@ def main():
 
     else:
         val = cand = 0
-        todel = []
-        for i in STATE.keys():
-            if not os.path.exists(i):
-                todel.append(i)
-            else:
-                match_val = sum([j.size for j in SM(None, i.lower(), " ".join(args).lower()).get_matching_blocks()])
-                if match_val >= val:
-                    val = match_val
-                    cand = i
-        for i in todel:
-            del STATE[i]
-        with open(STATEFILE, "w") as f:
-            json.dump(STATE, f, indent=4)
+        # A missing download may come back under a different name. Keep
+        # its position but only offer existing paths in the history UI.
+        history = [path for path in STATE if os.path.isfile(path)]
+        for i in history:
+            match_val = sum([j.size for j in SM(None, i.lower(), " ".join(args).lower()).get_matching_blocks()])
+            if match_val >= val:
+                val = match_val
+                cand = i
         if len(args) == 1 and re.match(r"[0-9]+", args[0]) is not None:
             try:
-                cand = list(STATE.keys())[int(args[0])-1]
+                cand = history[int(args[0])-1]
                 val = 1
             except IndexError:
                 val = 0
@@ -1253,8 +1433,8 @@ def main():
             file = cand
         else:
             print("Reading history:")
-            dig = len(str(len(STATE.keys())+1))
-            for n, i in enumerate(STATE.keys()):
+            dig = len(str(len(history)+1))
+            for n, i in enumerate(history):
                 print(str(n+1).rjust(dig) + ("* " if STATE[i]["lastread"] == "1" else "  ") + i)
             if len({"-r"} & set(args)) != 0:
                 sys.exit()

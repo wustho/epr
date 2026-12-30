@@ -5,7 +5,9 @@
 Terminal/CLI Epub reader written in Python 3.6 with features:
 
 - Remembers last read file (just run `epr` without any argument)
-- Remembers last reading state for each file (per file saved state written to `$HOME/.config/epr/config` or `$HOME/.epr` respectively depending on availability)
+- Remembers your reading position when an EPUB is renamed or downloaded again
+  under a different name. The most recently opened path is used for history.
+  Saved state lives in `$HOME/.config/epr/config` or `$HOME/.epr`.
 - Adjustable text area width
 - Adaptive to terminal resize
 - Supports EPUB3 (no audio support)
@@ -18,7 +20,8 @@ Terminal/CLI Epub reader written in Python 3.6 with features:
 - Minimum width: 22 cols
 - Supports regex search only
 - Supports only horizontal left-to-right text
-- Currently, only supports language with latin alphabet (see [issue30](https://github.com/wustho/epr/issues/30))
+- Chinese and other wide characters use two terminal columns for wrapping.
+  Joined emoji and characters with ambiguous widths can still vary by terminal.
 - Doesn't support hyperlinks
 - <sup>Superscript</sup> and <sub>subscript</sub> displayed as `^{Superscript}` and `_{subscript}`.
 - Some known issues mentioned below
@@ -67,6 +70,22 @@ Terminal/CLI Epub reader written in Python 3.6 with features:
 
     Clone this repo, tweak `epr.py` as much as you see fit, rename it to `epr`, make it executable and put it somewhere in `PATH`.
 
+## Match a book in an X11 window manager
+
+If you use xterm, start a separate window for each book. The terminal sets
+`WM_CLASS` when it creates the window.
+
+```sh
+book='/path/to/My Sample Book.epub'
+xterm -name "${book##*/}" -class Epr -e epr "$book"
+```
+
+Run `xprop WM_CLASS` and click that window. The instance is
+`My Sample Book.epub` and the class is `Epr`. Use the instance to match a
+filename or the class to match all readers. Files with the same name in
+different directories have the same instance. Quitting epr closes this
+window. If you reuse an existing xterm, its instance stays the same.
+
 ## Checkout [`epy`](https://github.com/wustho/epy)!
 
 It's just a fork of this `epr` with little more features:
@@ -101,9 +120,50 @@ If `STRINGS` is not any file, `epr` will choose from reading history, best match
 
 Run `epr -r` to show list of all reading history.
 
+You can read different books in separate windows. Each keeps its own
+position. If you open the same book twice, the last save wins.
+
+Only files still on disk appear in the list. epr keeps the positions for
+missing downloads and recognizes a book by its EPUB member names, sizes and
+checksums. Repacking a book with different timestamps or compression works.
+Changed chapters or metadata count as a different edition. For an older
+path-only history entry, open the book at its old path once before moving it.
+
+## Reading position
+
+Press `i` to show the current chapter and the visible line range at the bottom
+of the page. In a narrow window, `2/5 L13/42` means chapter 2 of 5, starting at
+line 13 of 42 in that chapter. If the numbers would be cut off, epr drops
+the chapter total, then the chapter number, then the line total as needed.
+The next key works as usual and clears the indicator. Line numbers reflect
+the current text width.
+
 ## Opening an Image
 
 Just hit `o` when `[IMG:n]` (_n_ is any number) comes up on a page. If there's only one of those, it will automatically open the image using viewer, but if there are more than one, cursor will appear to help you choose which image then press `RET` to open it and `q` to cancel.
+
+Set `EPR_IMAGE_VIEWER` to choose a viewer just for epr. It takes an executable and
+optional arguments. For example, to fit large images to the screen with feh:
+
+```sh
+EPR_IMAGE_VIEWER='feh --scale-down' epr book.epub
+```
+
+Quote paths or arguments containing spaces, as in `'"/opt/My Viewer/bin/view" --fit'`.
+epr splits the command using shell-style quoting and appends the image path as
+the last argument. It runs the viewer directly, so shell expansions and pipes
+are unavailable. If the setting is empty, the quotes are unmatched, or the
+executable cannot be found, epr uses its usual viewer detection.
+
+In iTerm2, install [imgcat](https://iterm2.com/documentation-images.html)
+and select it to preview images in the terminal:
+
+```sh
+EPR_IMAGE_VIEWER='imgcat --height 80%' epr book.epub
+```
+
+Press `o` on a page with an image, then press any key to dismiss the preview
+and return to the same page. This also works with an absolute path to `imgcat`.
 
 ## Colorscheme
 
