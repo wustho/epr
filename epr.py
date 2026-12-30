@@ -297,7 +297,7 @@ class HTMLtoLines(HTMLParser):
         if tag == "table" and not self.ishidden:
             if not self.table_depth:
                 self.rows = []
-                self.header = False
+                self.header = True
                 self.text.append("")
             elif self.in_cell:
                 self.handle_data(" ")
@@ -310,8 +310,8 @@ class HTMLtoLines(HTMLParser):
             elif self.table_depth == 1 and tag in {"td", "th"}:
                 if not self.rows:
                     self.rows.append([])
-                if tag == "th" and len(self.rows) == 1:
-                    self.header = True
+                if len(self.rows) == 1 and (tag == "td" or dict(attrs).get("scope") == "row"):
+                    self.header = False
                 self.rows[-1].append("")
                 self.in_cell = True
             elif self.in_cell and (tag in self.cell_blocks or tag in {"br", "td", "th", "tr"}):
@@ -468,7 +468,8 @@ def table_lines(rows, header, width):
         # Too many columns for this screen. Keep each record together.
         headings = rows[0] if header and len(rows) > 1 else []
         for row in rows[1:] if headings else rows:
-            for i, cell in enumerate(row):
+            for i in range(max(len(row), len(headings))):
+                cell = row[i] if i < len(row) else ""
                 label = headings[i] + " | " if i < len(headings) else ""
                 result.extend(wrap_cells(label + cell, width) or [""])
             result.append("-" * width)

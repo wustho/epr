@@ -52,6 +52,16 @@ class TableTests(unittest.TestCase):
         for i in range(8):
             self.assertIn("value%d" % i, "\n".join(lines))
 
+    def test_row_headers_do_not_hide_the_first_record(self):
+        html = ("<table><tr><th>One</th><td>A</td><td>B</td><td>C</td></tr>"
+                "<tr><th>Two</th><td>D</td><td>E</td><td>F</td></tr></table>")
+        self.assertEqual(parse(html, 18)[:4], ["One", "A", "B", "C"])
+
+    def test_short_records_keep_trailing_column_labels(self):
+        html = ("<table><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr>"
+                "<tr><td>value</td></tr></table>")
+        self.assertIn("D", " ".join(parse(html, 18)))
+
     def test_narrow_records_repeat_headers(self):
         html = ("<table><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr>"
                 "<tr><td>one</td><td>two</td><td>three</td><td>four</td></tr></table>")
