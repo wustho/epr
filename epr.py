@@ -1229,9 +1229,17 @@ def reader(stdscr, ebook, index, width, y, pctg):
         pad = InsetPad(pad, margin)
     pad.keypad(True)
 
+    try:
+        overlap = int(os.environ.get("EPR_PAGE_OVERLAP", LINEPRSRV))
+    except ValueError:
+        overlap = LINEPRSRV
+    if not 0 <= overlap < rows:
+        overlap = 0
+    animate = os.environ.get("EPR_SMOOTH_SCROLL") == "1"
     countstring = ""
     svline = "dontsave"
     while True:
+        previous = y
         if countstring == "":
             count = 1
         else:
@@ -1263,7 +1271,7 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 if y == 0 and index != 0:
                     return -1, width, -rows, None
                 else:
-                    y = pgup(y, rows, LINEPRSRV, count)
+                    y = pgup(y, rows, overlap, count)
             elif k in SCROLL_DOWN:
                 if count > 1:
                     svline = y + rows - 1
@@ -1281,9 +1289,8 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 if y + count <= totlines - rows:
                     y += count
             elif k in PAGE_DOWN:
-                if totlines - y - LINEPRSRV > rows:
-                    # y = pgdn(y, totlines, rows, LINEPRSRV, count)
-                    y += rows - LINEPRSRV
+                if y + rows < totlines:
+                    y += rows - overlap
                 elif index != len(contents)-1:
                     return 1, width, 0, None
             elif k in HALF_UP:
@@ -1444,8 +1451,25 @@ def reader(stdscr, ebook, index, width, y, pctg):
             countstring = ""
 
         try:
+            if animate and k in PAGE_UP | PAGE_DOWN and 1 < abs(y - previous) <= rows:
+                # Bound the cost even on tall terminals. Never read a key here.
+                step = (abs(y - previous) + 6) // 7
+                try:
+                    for offset in range(step, abs(y - previous), step):
+                        top = previous + (offset if y > previous else -offset)
+                        draw_page(pad, src_lines, width, top, rows, index, len(contents))
+                        pad.refresh(0, 0, 0, x, rows - 1, x + width)
+                        curses.napms(12)
+                except curses.error:
+                    pass  # Still draw the destination after a resize.
             stdscr.clear()
             stdscr.addstr(0, 0, countstring)
+            if k in PAGE_DOWN and y > previous and x > 0:
+                for row in range(previous + rows - y):
+                    stdscr.addstr(margin + row, x - 1, "*")
+            elif k in PAGE_UP and y < previous and x > 0:
+                for row in range(previous - y, rows):
+                    stdscr.addstr(margin + row, x - 1, "*")
             stdscr.refresh()
             draw_page(pad, src_lines, width, y, rows, index, len(contents))
             if k == POSITION:
@@ -1577,6 +1601,14 @@ def main():
             else:
                 print()
                 sys.exit("ERROR: Found no matching history.")
+
+    # ElementTree can hide a dynamic loader error behind "No module named expat".
+    try:
+        ET.XMLParser()
+    except ImportError as exc:
+        sys.exit("Cannot load Python's XML parser (pyexpat) with {}. "
+                 "Check this Python installation and its Expat library. "
+                 "Original error: {}".format(sys.executable, exc.__context__ or exc))
 
     if dump:
         epub = Epub(file)
