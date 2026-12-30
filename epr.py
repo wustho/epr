@@ -66,7 +66,6 @@ import subprocess
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from urllib.parse import unquote
-from html import unescape
 from html.parser import HTMLParser
 from difflib import SequenceMatcher as SM
 from unicodedata import category, east_asian_width
@@ -357,9 +356,9 @@ class HTMLtoLines(HTMLParser):
             else:
                 tmp = raw
             if self.ispref:
-                line = unescape(tmp)
+                line = tmp
             else:
-                line = unescape(re.sub(r"\s+", " ", tmp))
+                line = re.sub(r"\s+", " ", tmp)
             self.text[-1] += line
             if self.ishead:
                 self.idhead.add(len(self.text)-1)
