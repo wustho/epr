@@ -70,6 +70,21 @@ Terminal/CLI Epub reader written in Python 3.6 with features:
 
     Clone this repo, tweak `epr.py` as much as you see fit, rename it to `epr`, make it executable and put it somewhere in `PATH`.
 
+## Match a book in an X11 window manager
+
+If you use xterm, start a separate window for each book. The terminal sets
+`WM_CLASS` when it creates the window.
+
+```sh
+book='/path/to/My Sample Book.epub'
+xterm -name "${book##*/}" -class Epr -e epr "$book"
+```
+
+Run `xprop WM_CLASS` and click that window. The instance is
+`My Sample Book.epub` and the class is `Epr`. You can match either the
+individual book or all reader windows in your window manager. The instance
+stays the same if you switch books inside the same terminal.
+
 ## Checkout [`epy`](https://github.com/wustho/epy)!
 
 It's just a fork of this `epr` with little more features:
@@ -109,21 +124,6 @@ missing downloads and recognizes a book by its EPUB member names, sizes and
 checksums. Repacking a book with different timestamps or compression works.
 Changed chapters or metadata count as a different edition. For an older
 path-only history entry, open the book at its old path once before moving it.
-
-## Match a book in an X11 window manager
-
-If you use xterm, start a separate window for each book. The terminal sets
-`WM_CLASS` when it creates the window.
-
-```sh
-book='/path/to/My Sample Book.epub'
-xterm -name "${book##*/}" -class Epr -e epr "$book"
-```
-
-Run `xprop WM_CLASS` and click that window. The instance is
-`My Sample Book.epub` and the class is `Epr`. You can match either the
-individual book or all reader windows in your window manager. The instance
-stays the same if you switch books inside the same terminal.
 
 ## Opening an Image
 
