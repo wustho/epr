@@ -136,6 +136,16 @@ the last argument. It runs the viewer directly, so shell expansions and pipes
 are unavailable. If the setting is empty, the quotes are unmatched, or the
 executable cannot be found, epr uses its usual viewer detection.
 
+In iTerm2, install [imgcat](https://iterm2.com/documentation-images.html)
+and select it to preview images in the terminal:
+
+```sh
+EPR_IMAGE_VIEWER='imgcat --height 80%' epr book.epub
+```
+
+Press `o` on a page with an image, then press any key to dismiss the preview
+and return to the same page. This also works with an absolute path to `imgcat`.
+
 ## Colorscheme
 
 This is just a simple colorscheme involving foreground dan background color only, no syntax highlighting.
