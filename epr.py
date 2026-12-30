@@ -31,6 +31,7 @@ Key Binding:
     Prev Occurrence  : N
     Toggle width     : =
     Set width        : [count]=
+    Vertical margins : [count]M
     Shrink           : -
     Enlarge          : +
     ToC              : TAB       t
@@ -89,6 +90,7 @@ CH_END = {curses.KEY_END, ord("G")}
 SHRINK = ord("-")
 WIDEN = ord("+")
 WIDTH = ord("=")
+MARGIN = ord("M")
 META = {ord("m")}
 TOC = {9, ord("\t"), ord("t")}
 FOLLOW = {10}
@@ -504,6 +506,19 @@ def savestate(file, index, width, pos, pctg):
             os.unlink(tmp.name)
             raise
         STATE = history
+
+
+class InsetPad:
+    """Keep pad coordinates relative to the text area, not the terminal."""
+    def __init__(self, pad, margin):
+        self.pad = pad
+        self.margin = margin
+
+    def __getattr__(self, name):
+        return getattr(self.pad, name)
+
+    def refresh(self, y, x, top, left, bottom, right):
+        return self.pad.refresh(y, x, top + self.margin, left, bottom + self.margin, right)
 
 
 def pgup(pos, winhi, preservedline=0, c=1):
@@ -932,6 +947,12 @@ def searching(stdscr, pad, src, width, y, ch, tot):
         SEARCHPATTERN = None
         return None, y
 
+    # Keep the input prompt at the bottom of the terminal, but scroll
+    # matches within the same reading area as ordinary page turns.
+    if isinstance(pad, InsetPad):
+        rows -= 2 * pad.margin
+        stdscr = stdscr.derwin(rows, cols, pad.margin, 0)
+
     found = []
     try:
         pattern = re.compile(SEARCHPATTERN[1:], re.IGNORECASE)
@@ -1065,6 +1086,10 @@ def draw_page(pad, lines, width, top, height, index, total):
 def reader(stdscr, ebook, index, width, y, pctg):
     k = 0 if SEARCHPATTERN is None else ord("/")
     rows, cols = stdscr.getmaxyx()
+    requested = int(STATE.get(ebook.path, {}).get("margin", 0))
+    # Leave space for text and the search status even after a resize.
+    margin = max(0, min(requested, (rows - 3) // 2))
+    rows -= 2 * margin
     x = (cols - width) // 2
 
     contents = ebook.contents
@@ -1098,6 +1123,8 @@ def reader(stdscr, ebook, index, width, y, pctg):
     if COLORSUPPORT:
         pad.bkgd(stdscr.getbkgd())
 
+    if margin:
+        pad = InsetPad(pad, margin)
     pad.keypad(True)
 
     countstring = ""
@@ -1202,6 +1229,10 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 if width < 20:
                     width = 20
                 return 0, width, 0, y/totlines
+            elif k == MARGIN:
+                new_margin = count if countstring else int(not requested)
+                STATE.setdefault(ebook.path, {})["margin"] = str(new_margin)
+                return 0, width, y, None
             elif k == WIDTH:
                 if countstring == "":
                     # if called without a count, toggle between 80 cols and full width
@@ -1244,7 +1275,7 @@ def reader(stdscr, ebook, index, width, y, pctg):
                 elif len(gambar) > 1:
                     p, i = 0, 0
                     while p not in QUIT and p not in FOLLOW:
-                        stdscr.move(idx[i], x + width//2 + len(gambar[i]) + 1)
+                        stdscr.move(margin + idx[i], x + width//2 + len(gambar[i]) + 1)
                         stdscr.refresh()
                         curses.curs_set(1)
                         p = pad.getch()

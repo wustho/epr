@@ -123,6 +123,14 @@ Install it with:
 $ pip3 install git+https://github.com/wustho/epy
 ```
 
+## Page margins
+
+Press `M` to toggle one blank row above and below the text. Enter a count
+before `M` to choose the number of rows on each side. For example, `3M`
+sets three blank rows at the top and bottom, and `0M` clears them. Margins
+start at zero and are saved with each book. If the terminal becomes too
+short, epr temporarily reduces the margins to keep text visible.
+
 ## Quickly Read from History
 
 Rather than invoking `epr /path/to/file` each time you are going to read, you might find it easier to do just `epr STRINGS.`
