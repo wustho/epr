@@ -25,7 +25,7 @@ docutils = { version = ">=0.23.1", python = ">=3.10" }
 
 [tool.poetry.group.dev.dependencies]
 debugpy = "^1.6.3"
-pynvim = { version = "^0.4.3", python = ">=3.10" }
+pynvim = { version = ">=0.5.0,<1.0", python = ">=3.10" }
 msgpack = { version = ">=1.2.3", python = ">=3.10" }
 
 [tool.mypy]
