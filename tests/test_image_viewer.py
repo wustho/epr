@@ -48,3 +48,36 @@ class ImageViewerTests(unittest.TestCase):
     def test_gio_needs_exactly_one_subcommand(self):
         for setting in ("gio", "gio open"):
             self.assertEqual(self.select(setting, {"gio": "/bin/gio"}), ["gio", "open"])
+
+    def test_imgcat_uses_terminal_and_consumes_dismiss_key(self):
+        self.select('"/tools/my apps/imgcat" --height 80%',
+                    {"/tools/my apps/imgcat": "/tools/my apps/imgcat"}, "darwin")
+        book, pad, preview = Mock(), Mock(), Mock()
+        book.file.read.return_value = b"png"
+        preview.getch.return_value = ord("q")
+
+        def display(argv, **kwargs):
+            preview.refresh.assert_called_once_with()
+            self.assertIsNone(kwargs.get("stdout"))
+            self.assertEqual(argv[:-1], ["/tools/my apps/imgcat", "--height", "80%"])
+            with open(argv[-1], "rb") as image:
+                self.assertEqual(image.read(), b"png")
+            return 0
+
+        with patch("epr.curses.newwin", return_value=preview), \
+                patch("epr.subprocess.call", side_effect=display) as call:
+            self.assertEqual(epr.open_media(pad, book, "art/img.png"), 0)
+        preview.getch.assert_called_once_with()
+        pad.getch.assert_not_called()
+        self.assertFalse(os.path.exists(call.call_args[0][0][-1]))
+
+    def test_imgcat_does_not_wait_on_failure_and_forwards_resize(self):
+        self.select("imgcat", {"imgcat": "/bin/imgcat"})
+        book, preview = Mock(), Mock()
+        book.file.read.return_value = b"png"
+        preview.getch.return_value = epr.curses.KEY_RESIZE
+        with patch("epr.curses.newwin", return_value=preview), \
+                patch("epr.subprocess.call", side_effect=[1, 0]):
+            self.assertEqual(epr.open_media(Mock(), book, "art.png"), 0)
+            preview.getch.assert_not_called()
+            self.assertEqual(epr.open_media(Mock(), book, "art.png"), epr.curses.KEY_RESIZE)

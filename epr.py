@@ -757,6 +757,18 @@ def open_media(scr, epub, src):
             except OSError:
                 # No associated image viewer. Return to the reader.
                 return 0
+        elif os.path.basename(VWR[0]) == "imgcat":
+            # imgcat writes the image to the terminal. Wait on a clean window
+            # so that reading a key does not repaint the chapter over it.
+            preview = curses.newwin(0, 0)
+            preview.keypad(True)
+            preview.clear()
+            preview.refresh()
+            if subprocess.call(VWR + [path], stderr=subprocess.DEVNULL) == 0:
+                key = preview.getch()
+                if key == curses.KEY_RESIZE:
+                    return key
+            return 0  # Redraw the same page without acting on the dismiss key.
         else:
             subprocess.call(
                 VWR + [path],

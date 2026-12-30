@@ -52,6 +52,7 @@ class OpenMediaTest(unittest.TestCase):
         startfile.assert_not_called()
         self.book.file.read.assert_not_called()
 
+    @patch.dict(os.environ, {"EPR_IMAGE_VIEWER": ""})
     @patch("epr.sys.platform", "darwin")
     @patch("epr.subprocess.call")
     def test_external_viewer_still_gets_path(self, command):
