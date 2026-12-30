@@ -78,6 +78,13 @@ class TableTests(unittest.TestCase):
         self.assertEqual("".join(line.split("|")[1].strip() for line in lines),
                          "0123456789abcdefghijOK")
 
+    def test_list_items_do_not_run_together_in_a_cell(self):
+        html = ("<table><tr><td>Menu<ul><li>Black <em>tea</em></li><li>Coffee</li></ul>"
+                "today</td><td><dl><dt>Size</dt><dd>Large</dd></dl></td></tr></table>")
+        expected = "Menu Black tea Coffee today | Size Large"
+        self.assertEqual(parse(html, 60), [expected])
+        self.assertIn(expected, parse(html, 0))
+
     def test_blocks_breaks_and_caption(self):
         html = ("<table><caption>Data</caption><tr><td><p>one</p><p>two</p></td>"
                 "<td>three<br/>four</td></tr></table>")

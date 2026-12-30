@@ -214,6 +214,7 @@ class HTMLtoLines(HTMLParser):
     inde = {"q", "dt", "dd", "blockquote"}
     pref = {"pre"}
     bull = {"li"}
+    cell_blocks = para | bull | pref | {"dt", "dd", "blockquote"}
     hide = {"script", "style", "head"}
     # hide = {"script", "style", "head", ", "sub}
 
@@ -255,7 +256,7 @@ class HTMLtoLines(HTMLParser):
                     self.header = True
                 self.rows[-1].append("")
                 self.in_cell = True
-            elif self.in_cell and tag in {"br", "p", "div", "td", "th", "tr"}:
+            elif self.in_cell and (tag in self.cell_blocks or tag in {"br", "td", "th", "tr"}):
                 self.handle_data(" ")
             elif self.in_cell and tag in {"img", "image"}:
                 for key, value in attrs:
@@ -320,7 +321,7 @@ class HTMLtoLines(HTMLParser):
                     self.handle_data(" ")
             elif self.table_depth == 1 and tag in {"td", "th", "tr"}:
                 self.in_cell = False
-            elif self.in_cell and tag in {"p", "div"}:
+            elif self.in_cell and tag in self.cell_blocks:
                 self.handle_data(" ")
             return
         if re.match("h[1-6]", tag) is not None:
