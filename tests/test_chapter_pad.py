@@ -52,6 +52,21 @@ class ChapterPadTests(unittest.TestCase):
     def test_page_down_keeps_absolute_position(self):
         self.assertEqual(self.read(["line"] * 40, " q", start=12), 24)
 
+    def test_down_after_partial_page_advances_to_the_next_chapter(self):
+        self.book.contents.append("next")
+        self.pad.getch.side_effect = [curses.KEY_NPAGE] * 3 + [curses.KEY_DOWN, ord("q")]
+        lines = ["line"] * 41 + [""]
+        with patch.object(epr.HTMLtoLines, "get_lines", return_value=(lines, [])), \
+                patch.object(curses, "newpad", side_effect=self.newpad), \
+                patch.object(epr, "savestate") as save:
+            self.assertEqual(epr.reader(self.screen, self.book, 0, 40, 0, None),
+                             (1, 40, 0, None))
+            save.assert_not_called()
+
+    def test_down_after_partial_page_at_book_end_does_not_jump_back(self):
+        keys = [chr(curses.KEY_NPAGE)] * 3 + [chr(curses.KEY_DOWN), "q"]
+        self.assertEqual(self.read(["line"] * 41 + [""], keys), 36)
+
     def test_down_at_end_of_short_section_advances(self):
         self.book.contents = ["text", "next"]
         self.book.toc_entries = ["chapter", "next"]
