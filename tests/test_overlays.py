@@ -23,6 +23,7 @@ class OverlayTests(unittest.TestCase):
     def test_wide_titles_and_navigation(self):
         self.window.getch.side_effect = [ord("G"), 10]
         self.assertEqual(epr.toc(self.screen, ["中文" * 20] * 12, 0), 11)
+        self.window.addstr.assert_any_call(1, 2, "Contents")
         for args, kwargs in self.pad.addstr.call_args_list:
             self.assertLessEqual(epr.cell_width(args[2]), 15)
         self.assertEqual(self.pad.refresh.call_args[0][0], 8)

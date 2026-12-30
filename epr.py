@@ -539,8 +539,9 @@ def toc(stdscr, src, index):
 
     toc.box()
     toc.keypad(True)
-    toc.addstr(1, 2, fit_cells("Table of Contents", wi - 3))
-    toc.addstr(2, 2, "-" * min(17, wi - 3))
+    title = "Table of Contents" if wi - 3 >= 17 else "Contents"
+    toc.addstr(1, 2, title)
+    toc.addstr(2, 2, "-" * len(title))
     key_toc = 0
 
     totlines = len(src)
