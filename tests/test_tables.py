@@ -66,6 +66,13 @@ class TableTests(unittest.TestCase):
         self.assertIn("Text | [IMG:0]", lines)
         self.assertEqual(images, ["pic 1.png"])
 
+    def test_column_alignment_uses_the_readers_display_width(self):
+        html = ("<table><tr><td>A\u200bB</td><td>1</td></tr>"
+                "<tr><td>中文</td><td>2</td></tr></table>")
+        lines = parse(html, 20)
+        self.assertEqual([epr.cell_width(line.partition("|")[0]) for line in lines],
+                         [5, 5])
+
     def test_long_value_and_wide_characters_fit(self):
         html = ("<table><tr><td>上海北京广州成都</td><td>0123456789abcdefghij</td></tr>"
                 "<tr><td>杭州</td><td>OK</td></tr></table>")
