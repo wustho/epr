@@ -353,7 +353,11 @@ class HTMLtoLines(HTMLParser):
     def handle_data(self, raw):
         if raw and not self.ishidden:
             if self.text[-1] == "":
-                tmp = raw.lstrip()
+                if self.ispref and not (self.ishead or self.isbull or self.isinde):
+                    # Ignore leading blank lines without stripping code indentation.
+                    tmp = re.sub(r"^\s*\n", "", raw)
+                else:
+                    tmp = raw.lstrip()
             else:
                 tmp = raw
             if self.ispref:
@@ -385,10 +389,10 @@ class HTMLtoLines(HTMLParser):
                 tmp = wrap_cells(i, width - 3)
                 text += [("   " if k else " - ")+j for k, j in enumerate(tmp)] + [""]
             elif n in self.idpref:
-                tmp = i.splitlines()
+                tmp = i.rstrip().splitlines()
                 wraptmp = []
                 for line in tmp:
-                    wraptmp += wrap_cells(line, width - 6)
+                    wraptmp += wrap_cells(line, width - 6) or [""]
                 text += ["   "+j for j in wraptmp] + [""]
             else:
                 text += wrap_cells(i, width) + [""]
