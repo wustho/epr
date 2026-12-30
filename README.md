@@ -70,6 +70,22 @@ Terminal/CLI Epub reader written in Python 3.6 with features:
 
     Clone this repo, tweak `epr.py` as much as you see fit, rename it to `epr`, make it executable and put it somewhere in `PATH`.
 
+## Match a book in an X11 window manager
+
+If you use xterm, start a separate window for each book. The terminal sets
+`WM_CLASS` when it creates the window.
+
+```sh
+book='/path/to/My Sample Book.epub'
+xterm -name "${book##*/}" -class Epr -e epr "$book"
+```
+
+Run `xprop WM_CLASS` and click that window. The instance is
+`My Sample Book.epub` and the class is `Epr`. Use the instance to match a
+filename or the class to match all readers. Files with the same name in
+different directories have the same instance. Quitting epr closes this
+window. If you reuse an existing xterm, its instance stays the same.
+
 ## Checkout [`epy`](https://github.com/wustho/epy)!
 
 It's just a fork of this `epr` with little more features:
@@ -103,6 +119,9 @@ $ epr dumas count mont
 If `STRINGS` is not any file, `epr` will choose from reading history, best matched `path/to/file` with those `STRINGS.` So, the more `STRINGS` given the more accurate it will find.
 
 Run `epr -r` to show list of all reading history.
+
+You can read different books in separate windows. Each keeps its own
+position. If you open the same book twice, the last save wins.
 
 Only files still on disk appear in the list. epr keeps the positions for
 missing downloads and recognizes a book by its EPUB member names, sizes and
