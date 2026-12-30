@@ -646,6 +646,8 @@ def pgend(tot, winhi):
 
 
 def toc(stdscr, src, index):
+    if not src:
+        return None
     rows, cols = stdscr.getmaxyx()
     hi, wi = rows - 4, cols - 4
     Y, X = 2, 2
@@ -656,8 +658,9 @@ def toc(stdscr, src, index):
 
     toc.box()
     toc.keypad(True)
-    toc.addstr(1,2, "Table of Contents")
-    toc.addstr(2,2, "-----------------")
+    title = "Table of Contents" if wi - 3 >= 17 else "Contents"
+    toc.addstr(1, 2, title)
+    toc.addstr(2, 2, "-" * len(title))
     key_toc = 0
 
     totlines = len(src)
@@ -668,19 +671,16 @@ def toc(stdscr, src, index):
 
     pad.keypad(True)
 
-    padhi = rows - 5 - Y - 4 + 1
+    padhi = hi - 4
     y = 0
     if index in range(padhi//2, totlines - padhi//2):
         y = index - padhi//2 + 1
-    d = len(str(totlines))
     span = []
 
     for n, i in enumerate(src):
-        # strs = "  " + str(n+1).rjust(d) + " " + i[0]
-        strs = "  " + i
-        strs = fit_cells(strs, wi - 3)
+        strs = fit_cells(i or "-", wi - 3)
         pad.addstr(n, 0, strs)
-        span.append(cell_width(strs))
+        span.append(max(1, cell_width(strs)))
 
     countstring = ""
     while key_toc not in TOC|QUIT:
@@ -727,11 +727,9 @@ def toc(stdscr, src, index):
 
         for n in range(totlines):
             att = curses.A_REVERSE if index == n else curses.A_NORMAL
-            pre = ">>" if index == n else "  "
-            pad.addstr(n, 0, pre)
             pad.chgat(n, 0, span[n], pad.getbkgd() | att)
 
-        pad.refresh(y, 0, Y+4,X+4, rows - 5, cols - 6)
+        pad.refresh(y, 0, Y + 3, X + 1, Y + hi - 2, X + wi - 2)
         key_toc = toc.getch()
 
     toc.clear()
@@ -812,7 +810,11 @@ def help(stdscr):
     key_help = 0
 
     src = re.search("Key Bind(\n|.)*", __doc__).group()
-    src_lines = src.splitlines()
+    src_lines = []
+    for line in src.splitlines():
+        if cell_width(line) > wi - 3:
+            line = " ".join(line.split())
+        src_lines.extend(wrap_cells(line, wi - 3) or [""])
     totlines = len(src_lines)
 
     pad = curses.newpad(totlines, wi - 2 )
@@ -824,14 +826,14 @@ def help(stdscr):
         pad.addstr(n, 0, i)
     y = 0
     help.refresh()
-    pad.refresh(y,0, Y+4,X+4, rows - 5, cols - 6)
+    pad.refresh(y,0, Y + 3, X + 1, Y + hi - 2, X + wi - 2)
 
-    padhi = rows - 5 - Y - 4 + 1
+    padhi = hi - 4
 
     while key_help not in HELP|QUIT:
         if key_help in SCROLL_UP|SCROLL_UP_K and y > 0:
             y -= 1
-        elif key_help in SCROLL_DOWN|SCROLL_DOWN_J and y < totlines - hi + 6:
+        elif key_help in SCROLL_DOWN|SCROLL_DOWN_J and y < totlines - padhi:
             y += 1
         elif key_help in PAGE_UP:
             y = pgup(y, padhi)
@@ -843,7 +845,7 @@ def help(stdscr):
             y = pgend(totlines, padhi)
         elif key_help in {curses.KEY_RESIZE}|META|TOC:
             return key_help
-        pad.refresh(y,0, 6,5, rows - 5, cols - 5)
+        pad.refresh(y,0, Y + 3, X + 1, Y + hi - 2, X + wi - 2)
         key_help = help.getch()
 
     help.clear()
