@@ -63,6 +63,7 @@ import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from urllib.parse import unquote
 from html import unescape
 from html.parser import HTMLParser
@@ -392,26 +393,57 @@ class HTMLtoLines(HTMLParser):
         return text, self.imgs
 
 
+@contextmanager
+def _history_lock():
+    # The history file is replaced on each save, so lock a stable sibling.
+    # Closing the handle releases the lock, including on process exit.
+    with open(STATEFILE + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _read_history():
+    try:
+        with open(STATEFILE, "r") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
 def loadstate():
     global STATE, STATEFILE
-    if os.getenv("HOME") is not None:
-        STATEFILE = os.path.join(os.getenv("HOME"), ".epr")
-        if os.path.isdir(os.path.join(os.getenv("HOME"), ".config")):
-            configdir = os.path.join(os.getenv("HOME"), ".config", "epr")
+    legacy = None
+    home = os.getenv("HOME")
+    if home is not None:
+        STATEFILE = os.path.join(home, ".epr")
+        if os.path.isdir(os.path.join(home, ".config")):
+            configdir = os.path.join(home, ".config", "epr")
             os.makedirs(configdir, exist_ok=True)
-            if os.path.isfile(STATEFILE):
-                if os.path.isfile(os.path.join(configdir, "config")):
-                    os.remove(os.path.join(configdir, "config"))
-                shutil.move(STATEFILE, os.path.join(configdir, "config"))
+            legacy = STATEFILE
             STATEFILE = os.path.join(configdir, "config")
     elif os.getenv("USERPROFILE") is not None:
         STATEFILE = os.path.join(os.getenv("USERPROFILE"), ".epr")
     else:
         STATEFILE = os.devnull
+        STATE = {}
+        return
 
-    if os.path.exists(STATEFILE):
-        with open(STATEFILE, "r") as f:
-            STATE = json.load(f)
+    STATEFILE = os.path.realpath(STATEFILE)
+    # On Windows an open reader can prevent replacement. Serialize the
+    # one-time migration too, including a recheck after taking the lock.
+    if (legacy and os.path.isfile(legacy)) or (os.name == "nt" and os.path.exists(STATEFILE)):
+        with _history_lock():
+            if legacy and os.path.isfile(legacy):
+                shutil.move(legacy, STATEFILE)
+            STATE = _read_history()
+    else:
+        STATE = _read_history()
 
 
 def restore_state(ebook):
@@ -437,16 +469,35 @@ def restore_state(ebook):
     return saved
 
 
-def savestate(file, index, width, pos, pctg ):
-    for i in STATE:
-        STATE[i]["lastread"] = str(0)
-    STATE[file]["lastread"] = str(1)
-    STATE[file]["index"] = str(index)
-    STATE[file]["width"] = str(width)
-    STATE[file]["pos"] = str(pos)
-    STATE[file]["pctg"] = str(pctg)
-    with open(STATEFILE, "w") as f:
-        json.dump(STATE, f, indent=4)
+def savestate(file, index, width, pos, pctg):
+    global STATE
+    if STATEFILE == os.devnull:
+        return
+
+    current = dict(STATE[file], lastread="1", index=str(index), width=str(width),
+                   pos=str(pos), pctg=str(pctg))
+    with _history_lock():
+        # Other readers may have saved since this book was opened. Only
+        # update our book, dropping its previous path after a rename.
+        history = _read_history()
+        for path, saved in list(history.items()):
+            if path != file and current.get("book_id") and saved.get("book_id") == current["book_id"]:
+                del history[path]
+            else:
+                saved["lastread"] = "0"
+        history[file] = current
+
+        # A failed write must not truncate the previous history.
+        tmp = tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(STATEFILE),
+                                          delete=False)
+        try:
+            with tmp:
+                json.dump(history, tmp, indent=4)
+            os.replace(tmp.name, STATEFILE)
+        except BaseException:
+            os.unlink(tmp.name)
+            raise
+        STATE = history
 
 
 def pgup(pos, winhi, preservedline=0, c=1):

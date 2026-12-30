@@ -86,3 +86,52 @@ class ReadingStateTests(unittest.TestCase):
             epr.main()
         wrapper.assert_called_once_with(epr.preread, other)
         self.assertEqual(self.open_state(self.book("back.epub"))["pos"], "24")
+
+    def test_readers_saving_in_either_order_keep_both_books(self):
+        first = self.book("one.epub")
+        second = self.book("two.epub", chapter="Different book")
+        for a, b in ((first, second), (second, first)):
+            with self.subTest(first_to_close=a):
+                # Both readers opened their book before either one saved.
+                with patch.object(epr, "STATE", {}):
+                    self.open_state(b)
+                    with patch.object(epr, "STATE", {}):
+                        self.read(a)
+                    epr.savestate(b, 1, 50, 8, 0.1)
+                with open(epr.STATEFILE) as f:
+                    saved = json.load(f)
+                self.assertEqual(saved[a]["pos"], "24")
+                self.assertEqual(saved[b]["pos"], "8")
+                self.assertEqual(saved[a]["lastread"], "0")
+                self.assertEqual(saved[b]["lastread"], "1")
+                os.remove(epr.STATEFILE)
+
+    def test_stale_reader_does_not_restore_an_old_position_or_path(self):
+        first = self.book("first.epub")
+        second = self.book("second.epub", chapter="Different book")
+        self.read(first)
+        self.read(second)
+        with open(epr.STATEFILE) as f:
+            stale = json.load(f)
+        renamed = os.path.join(self.root, "moved.epub")
+        os.rename(first, renamed)
+        self.open_state(renamed)
+        epr.savestate(renamed, 5, 68, 61, 0.75)
+        with patch.object(epr, "STATE", stale):
+            epr.savestate(second, 2, 60, 33, 0.5)
+        with open(epr.STATEFILE) as f:
+            saved = json.load(f)
+        self.assertEqual(set(saved), {renamed, second})
+        self.assertEqual(saved[renamed]["pos"], "61")
+        self.assertEqual(saved[second]["pos"], "33")
+
+    def test_failed_write_leaves_previous_history_intact(self):
+        path = self.book("one.epub")
+        self.read(path)
+        before = set(os.listdir(self.root))
+        with patch.object(json, "dump", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                epr.savestate(path, 1, 70, 99, 0.8)
+        with open(epr.STATEFILE) as f:
+            self.assertEqual(json.load(f)[path]["pos"], "24")
+        self.assertEqual(set(os.listdir(self.root)), before)
