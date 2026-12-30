@@ -7,7 +7,7 @@ import epr
 
 
 class NavigationTests(unittest.TestCase):
-    def read(self, points, version="2.0", package="OPS/book.opf", prefix=""):
+    def read(self, points, version="2.0", package="OPS/book.opf", prefix="", missing=False):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = os.path.join(folder.name, "test.epub")
@@ -35,7 +35,8 @@ class NavigationTests(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as z:
             z.writestr("META-INF/container.xml", container)
             z.writestr(package, opf)
-            z.writestr("OPS/Nav/index.xml", nav)
+            if not missing:
+                z.writestr("OPS/Nav/index.xml", nav)
             z.writestr("OPS/Text/cover.xhtml", "cover")
             z.writestr("OPS/Text/Part [1]#a.xhtml", "body")
         book = epr.Epub(path)
@@ -46,6 +47,12 @@ class NavigationTests(unittest.TestCase):
 
     def test_no_navigation_item_keeps_the_spine(self):
         self.assertEqual(self.read(None), ["-", "-"])
+
+    def test_missing_navigation_file_keeps_the_spine(self):
+        self.assertEqual(self.read("", missing=True), ["-", "-"])
+
+    def test_malformed_navigation_file_keeps_the_spine(self):
+        self.assertEqual(self.read("<a>", "3.0"), ["-", "-"])
 
     def test_missing_ncx_text_keeps_chapter(self):
         points = '<navPoint><navLabel/><content src="../Text/cover.xhtml"/></navPoint>'

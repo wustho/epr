@@ -180,8 +180,15 @@ class Epub:
         # The spine determines reading order. Missing or incomplete
         # navigation labels should never make a chapter unreadable.
         labels = {}
+        toc = None
         if self.toc:
-            toc = ET.parse(self.file.open(self.toc)).getroot()
+            try:
+                with self.file.open(self.toc) as nav:
+                    toc = ET.parse(nav).getroot()
+            except (KeyError, ET.ParseError):
+                # A missing or malformed navigation file only costs us labels.
+                pass
+        if toc is not None:
             if self.version == "2.0":
                 for point in toc.findall("DAISY:navMap//DAISY:navPoint", self.NS):
                     content = point.find("DAISY:content", self.NS)
