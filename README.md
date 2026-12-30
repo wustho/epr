@@ -110,6 +110,13 @@ checksums. Repacking a book with different timestamps or compression works.
 Changed chapters or metadata count as a different edition. For an older
 path-only history entry, open the book at its old path once before moving it.
 
+## Reading position
+
+Press `i` to show the current chapter and the visible line range at the bottom
+of the page. In a narrow window, `2/5 L13/42` means chapter 2 of 5, starting at
+line 13 of 42 in that chapter. The next key works as usual and clears the
+indicator. Line numbers reflect the current text width.
+
 ## Opening an Image
 
 Just hit `o` when `[IMG:n]` (_n_ is any number) comes up on a page. If there's only one of those, it will automatically open the image using viewer, but if there are more than one, cursor will appear to help you choose which image then press `RET` to open it and `q` to cancel.

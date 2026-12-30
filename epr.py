@@ -35,6 +35,7 @@ Key Binding:
     Enlarge          : +
     ToC              : TAB       t
     Metadata         : m
+    Reading position : i
     Mark pos to n    : b[n]
     Jump to pos n    : `[n]
     Switch colorsch  : [default=0, dark=1, light=2]c
@@ -91,6 +92,7 @@ TOC = {9, ord("\t"), ord("t")}
 FOLLOW = {10}
 QUIT = {ord("q"), 3, 27, 304}
 HELP = {ord("?")}
+POSITION = ord("i")
 MARKPOS = ord("b")
 JUMPTOPOS = ord("`")
 COLORSWITCH = ord("c")
@@ -1232,6 +1234,12 @@ def reader(stdscr, ebook, index, width, y, pctg):
             stdscr.addstr(0, 0, countstring)
             stdscr.refresh()
             draw_page(pad, src_lines, width, y, rows, index, len(contents))
+            if k == POSITION:
+                position = "Chapter {}/{}, lines {}-{}/{}".format(
+                    index + 1, len(contents), y + 1, min(y + rows, totlines), totlines)
+                if len(position) > width:
+                    position = "{}/{} L{}/{}".format(index + 1, len(contents), y + 1, totlines)
+                pad.addnstr(rows - 1, 0, position.ljust(width), width, curses.A_REVERSE)
             if svline != "dontsave" and y <= svline < y + rows:
                 pad.chgat(svline - y, 0, width, curses.A_UNDERLINE)
             pad.refresh(0, 0, 0, x, rows - 1, x + width)
